@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# agentviz: tails live subagent transcripts into ~/claude/.services/agentviz/events.jsonl
+# (format: FORMAT.md) and gource.log (bin/agentviz-gource). No port.
+set -u
+cd "$(dirname "$0")" || exit
+# bin/ of the tools checkout, else of the launcher's read-only mount (a fresh install)
+L="$HOME/claude/_tools/homun"; [ -d "$L" ] || L="${NEOMOON_LAUNCHER:-/opt/homun-launcher}"
+python3 -I "$L/bin/agentviz-gource" &
+exec python3 -I ./agentviz.py

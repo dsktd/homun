@@ -1,0 +1,79 @@
+found "beta" at line beta
+closed before: yes
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+Fix the wrapper warning
+second line of prompt
+
+⟦text a2/0 open⟧
+Manager  22:51
+Looking at the wrapper.
+
+⟦tool toolu_bash open⟧
+ $ ls /tmp/example   # List example files ✓ 2 lines
+# List example files
+ls /tmp/example
+Result:
+alpha
+beta
+⟦tool toolu_read open⟧
+📄 notes.txt  lines 1–50 ✓ 50 lines
+file_path: /tmp/example/notes.txt
+Result:
+line 1
+line 2
+line 3
+line 4
+line 5
+line 6
+line 7
+line 8
+line 9
+line 10
+line 11
+line 12
+line 13
+line 14
+line 15
+line 16
+line 17
+line 18
+line 19
+line 20
+line 21
+line 22
+line 23
+line 24
+line 25
+line 26
+line 27
+line 28
+line 29
+line 30
+[Show all 50 lines]
+⟦note h1 open⟧
+Hand-off: from a83289aa
+Another Claude session sent a message:
+<agent-message from="a83289aa">
+redacted hand-back
+</agent-message>
+⟦system s1 open⟧
+System: compact_boundary  compacted (auto): 1k
+compacted (auto): 1k
+⟦summary c1 open⟧
+Summary: compacted context
+This session is being continued from a previous conversation.
+redacted summary
+
+⟦turn u2 open⟧
+You  23:00
+Second prompt
+
+⟦text a5/0 open⟧
+Manager  23:00
+Second answer.
+
+⟦tool toolu_late closed⟧
+🔍 needle  in /tmp ⏹ interrupted

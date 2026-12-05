@@ -1,0 +1,1 @@
+{"type": "assistant", "uuid": "a0", "parentUuid": "p1", "timestamp": "2026-11-18T03:51:25.000Z", "message": {"id": "m0", "content": [{"type": "tool_use", "id": "toolu_t1", "name": "Bash", "input": {"command": "ls", "description": "List"}}]}}

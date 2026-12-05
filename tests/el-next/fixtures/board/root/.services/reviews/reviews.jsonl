@@ -1,0 +1,2 @@
+{"id":"r1","date":"2026-12-02T14:07:38-0500","kind":"feature","title":"Dev VM scaffold","summary":"Flake and launcher.","links":["a/b"],"images":[],"decisions":[{"id":"open-vm","question":"Open the VM now?","options":["yes","no"],"recommended":"yes","chosen":null}],"status":"unread","project":""}
+{"id":"r2","date":"2026-12-01T10:00:00-0500","kind":"fix","title":"Retry loop","summary":"Fixed.","links":[],"images":[],"decisions":[],"status":"done","project":"wrapper"}

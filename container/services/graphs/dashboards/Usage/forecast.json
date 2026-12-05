@@ -1,0 +1,204 @@
+{
+  "uid": "forecast",
+  "title": "Usage forecast",
+  "description": "Will the 7-day and 5-hour budgets last to their resets? Both windows projected to the reset at three burn rates: the last 3 h, the last 24 h, and the last 7 days by hour of day (so quiet nights count). Written every 5 min by the agentstats service into agents.sqlite from usage.sqlite.",
+  "tags": ["homun", "usage"],
+  "schemaVersion": 39,
+  "editable": false,
+  "graphTooltip": 1,
+  "time": {"from": "now-7d", "to": "now+7d"},
+  "refresh": "1m",
+  "timezone": "America/New_York",
+  "templating": {"list": []},
+  "annotations": {"list": [
+    {"name": "7-day resets", "enable": true, "iconColor": "#8a5fd6", "filter": {"exclude": false, "ids": [7]},
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"},
+      "target": {"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "Anno", "queryType": "table", "timeColumns": ["time"],
+        "queryText": "select distinct seven_day_resets_at*1000 as time, '7-day window reset' as text, '7d' as tags from samples where seven_day_resets_at between $__from/1000 and $__to/1000",
+        "rawQueryText": "select distinct seven_day_resets_at*1000 as time, '7-day window reset' as text, '7d' as tags from samples where seven_day_resets_at between $__from/1000 and $__to/1000"}},
+    {"name": "Governor deadline", "enable": true, "iconColor": "#e0b400", "filter": {"exclude": false, "ids": [7]},
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"},
+      "target": {"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "Anno", "queryType": "table", "timeColumns": ["time"],
+        "queryText": "select deadline*1000 as time, 'governor deadline' as text, 'deadline' as tags from governor where ts = (select max(ts) from governor) and deadline between $__from/1000 and $__to/1000",
+        "rawQueryText": "select deadline*1000 as time, 'governor deadline' as text, 'deadline' as tags from governor where ts = (select max(ts) from governor) and deadline between $__from/1000 and $__to/1000"}}
+  ]},
+  "links": [{"type": "dashboards", "tags": ["homun"], "asDropdown": false, "icon": "dashboard", "title": "Dashboards", "includeVars": false, "keepTime": false, "targetBlank": false}],
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "7-day used", "description": "Percent of the 7-day budget used in the current window, as of the collector's last pass.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 0, "y": 0, "w": 3, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(used) as used from forecast where window = '7d' having count(*) > 0",
+        "rawQueryText": "select max(used) as used from forecast where window = '7d' having count(*) > 0"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "min": 0, "max": 100, "noValue": "window ended", "color": {"mode": "thresholds"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 70}, {"color": "red", "value": 90}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 2, "type": "stat", "title": "5-hour used", "description": "Percent of the 5-hour budget used in the current window, as of the collector's last pass.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 3, "y": 0, "w": 3, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(used) as used from forecast where window = '5h' having count(*) > 0",
+        "rawQueryText": "select max(used) as used from forecast where window = '5h' having count(*) > 0"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "min": 0, "max": 100, "noValue": "window ended", "color": {"mode": "thresholds"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 70}, {"color": "red", "value": 90}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 3, "type": "stat", "title": "7-day resets in", "description": "Time left until the 7-day window resets.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 6, "y": 0, "w": 3, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(resets_at) - unixepoch() as left from forecast where window = '7d' and resets_at > unixepoch() having count(*) > 0",
+        "rawQueryText": "select max(resets_at) - unixepoch() as left from forecast where window = '7d' and resets_at > unixepoch() having count(*) > 0"}],
+      "fieldConfig": {"defaults": {"unit": "dtdurations", "decimals": 0, "noValue": "window ended", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 4, "type": "stat", "title": "5-hour resets in", "description": "Time left until the 5-hour window resets.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 9, "y": 0, "w": 3, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(resets_at) - unixepoch() as left from forecast where window = '5h' and resets_at > unixepoch() having count(*) > 0",
+        "rawQueryText": "select max(resets_at) - unixepoch() as left from forecast where window = '5h' and resets_at > unixepoch() having count(*) > 0"}],
+      "fieldConfig": {"defaults": {"unit": "dtdurations", "decimals": 0, "noValue": "window ended", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 5, "type": "stat", "title": "7-day used at the reset, forecast", "description": "Percent of the 7-day budget used when the window resets, if the burn rate of the last 3 h, of the last 24 h, or of the last 7 days by hour of day holds. Over 100 means the budget runs out first.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(at_reset) filter (where method = '3h') as \"at 3 h rate\", max(at_reset) filter (where method = '24h') as \"at 24 h rate\", max(at_reset) filter (where method = 'profile') as \"by hour of day\" from forecast where window = '7d' having count(*) > 0",
+        "rawQueryText": "select max(at_reset) filter (where method = '3h') as \"at 3 h rate\", max(at_reset) filter (where method = '24h') as \"at 24 h rate\", max(at_reset) filter (where method = 'profile') as \"by hour of day\" from forecast where window = '7d' having count(*) > 0"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "noValue": "window ended", "color": {"mode": "thresholds"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 90}, {"color": "red", "value": 100}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "justifyMode": "center", "orientation": "vertical"}
+    },
+    {
+      "id": 6, "type": "stat", "title": "7-day budget runs out", "description": "When the 7-day budget reaches 100 % at each burn rate (New York time), or that it lasts to the reset.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(runs_out_text) filter (where method = '3h') as \"at 3 h rate\", max(runs_out_text) filter (where method = '24h') as \"at 24 h rate\", max(runs_out_text) filter (where method = 'profile') as \"by hour of day\" from forecast where window = '7d' having count(*) > 0",
+        "rawQueryText": "select max(runs_out_text) filter (where method = '3h') as \"at 3 h rate\", max(runs_out_text) filter (where method = '24h') as \"at 24 h rate\", max(runs_out_text) filter (where method = 'profile') as \"by hour of day\" from forecast where window = '7d' having count(*) > 0"}],
+      "fieldConfig": {"defaults": {"noValue": "window ended", "color": {"mode": "fixed", "fixedColor": "text"},
+        "mappings": [{"type": "value", "options": {"lasts to reset": {"color": "green", "index": 0}}}, {"type": "regex", "options": {"pattern": "^\\w{3} \\d\\d:\\d\\d$", "result": {"color": "red", "index": 1}}}]}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "justifyMode": "center", "orientation": "vertical"}
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Will the 7-day budget last?", "description": "7-day budget used in the current window (solid), and its projection to the reset at each burn rate (dashed): the last 3 h, the last 24 h, and the last 7 days by hour of day. The red line is 100 %: a projection that crosses it runs out before the reset.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 0, "y": 4, "w": 24, "h": 10},
+      "targets": [
+        {"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table", "timeColumns": ["time"],
+          "queryText": "select ts as time, used as \"used\" from forecast_series where window = '7d' and series = 'used' order by ts",
+          "rawQueryText": "select ts as time, used as \"used\" from forecast_series where window = '7d' and series = 'used' order by ts"},
+        {"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "B", "queryType": "table", "timeColumns": ["time"],
+          "queryText": "select ts as time, used as \"at 3 h rate\" from forecast_series where window = '7d' and series = '3h' order by ts",
+          "rawQueryText": "select ts as time, used as \"at 3 h rate\" from forecast_series where window = '7d' and series = '3h' order by ts"},
+        {"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "C", "queryType": "table", "timeColumns": ["time"],
+          "queryText": "select ts as time, used as \"at 24 h rate\" from forecast_series where window = '7d' and series = '24h' order by ts",
+          "rawQueryText": "select ts as time, used as \"at 24 h rate\" from forecast_series where window = '7d' and series = '24h' order by ts"},
+        {"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "D", "queryType": "table", "timeColumns": ["time"],
+          "queryText": "select ts as time, used as \"by hour of day\" from forecast_series where window = '7d' and series = 'profile' order by ts",
+          "rawQueryText": "select ts as time, used as \"by hour of day\" from forecast_series where window = '7d' and series = 'profile' order by ts"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "min": 0, "noValue": "window ended", "color": {"mode": "palette-classic"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "red", "value": 100}]},
+        "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "axisSoftMax": 110,
+          "lineStyle": {"fill": "dash", "dash": [8, 8]}, "thresholdsStyle": {"mode": "line"}}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "used"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#d95926"}}, {"id": "custom.lineStyle", "value": {"fill": "solid"}}, {"id": "custom.fillOpacity", "value": 10}]},
+          {"matcher": {"id": "byName", "options": "at 3 h rate"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#d03b3b"}}]},
+          {"matcher": {"id": "byName", "options": "at 24 h rate"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#fab219"}}]},
+          {"matcher": {"id": "byName", "options": "by hour of day"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#3987e5"}}]}
+        ]},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 8, "type": "trend", "title": "Will the 5-hour budget last?", "description": "5-hour budget used in the current window against the hours since it started (it resets at hour 5), and its projection to the reset at the burn rate of the last 3 h and of the last 24 h (dashed). The red line is 100 %.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 0, "y": 14, "w": 12, "h": 9},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select hours, max(used) filter (where series = 'used') as \"used\", max(used) filter (where series = '3h') as \"at 3 h rate\", max(used) filter (where series = '24h') as \"at 24 h rate\" from forecast_series where window = '5h' group by hours order by hours",
+        "rawQueryText": "select hours, max(used) filter (where series = 'used') as \"used\", max(used) filter (where series = '3h') as \"at 3 h rate\", max(used) filter (where series = '24h') as \"at 24 h rate\" from forecast_series where window = '5h' group by hours order by hours"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "min": 0, "noValue": "window ended", "color": {"mode": "palette-classic"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "red", "value": 100}]},
+        "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "axisSoftMax": 110,
+          "lineStyle": {"fill": "dash", "dash": [8, 8]}, "thresholdsStyle": {"mode": "line"}}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "hours"}, "properties": [{"id": "unit", "value": "h"}, {"id": "decimals", "value": 1}, {"id": "min", "value": 0}, {"id": "max", "value": 5}]},
+          {"matcher": {"id": "byName", "options": "used"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#3987e5"}}, {"id": "custom.lineStyle", "value": {"fill": "solid"}}, {"id": "custom.fillOpacity", "value": 10}]},
+          {"matcher": {"id": "byName", "options": "at 3 h rate"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#d03b3b"}}]},
+          {"matcher": {"id": "byName", "options": "at 24 h rate"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#fab219"}}]}
+        ]},
+      "options": {"xField": "hours", "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 9, "type": "barchart", "title": "Budget points used per day", "description": "Points of the 7-day and of the 5-hour budget used on each of the last 14 days (New York days; a point is one percent of that budget, so the 5-hour bars can pass 100 across a day's windows).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "gridPos": {"x": 12, "y": 14, "w": 12, "h": 9},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "agents"}, "refId": "A", "queryType": "table",
+        "queryText": "select strftime('%m-%d', day + 43200, 'unixepoch') as day, seven_day as \"7-day points\", five_hour as \"5-hour points\" from usage_days order by usage_days.day",
+        "rawQueryText": "select strftime('%m-%d', day + 43200, 'unixepoch') as day, seven_day as \"7-day points\", five_hour as \"5-hour points\" from usage_days order by usage_days.day"}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "min": 0, "noValue": "no samples", "color": {"mode": "palette-classic"}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "7-day points"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#d95926"}}]},
+          {"matcher": {"id": "byName", "options": "5-hour points"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#3987e5"}}]}
+        ]},
+      "options": {"orientation": "vertical", "xField": "day", "showValue": "auto", "groupWidth": 0.7, "barWidth": 0.9, "xTickLabelRotation": 0, "legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {"id": 10, "type": "row", "title": "What can agents spend?", "collapsed": false, "gridPos": {"x": 0, "y": 23, "w": 24, "h": 1}, "panels": []},
+    {
+      "id": 11, "type": "stat", "title": "7-day pace", "description": "7-day points a day that can be used from now on and still last to the reset (usage-db's forecast).",
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "gridPos": {"x": 0, "y": 24, "w": 5, "h": 4},
+      "targets": [{"datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "refId": "A", "type": "json", "source": "url", "format": "table", "parser": "backend",
+        "url": "http://127.0.0.1:8420/forecast.json", "url_options": {"method": "GET", "data": ""}, "root_selector": "seven_day",
+        "columns": [{"selector": "pace_per_day", "text": "points a day", "type": "number"}]}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 1, "noValue": "unknown", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 12, "type": "stat", "title": "7-day points free for agents", "description": "7-day points left after the reserve for the user's own expected hours until the reset.",
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "gridPos": {"x": 5, "y": 24, "w": 5, "h": 4},
+      "targets": [{"datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "refId": "A", "type": "json", "source": "url", "format": "table", "parser": "backend",
+        "url": "http://127.0.0.1:8420/forecast.json", "url_options": {"method": "GET", "data": ""}, "root_selector": "recommend",
+        "columns": [{"selector": "free_7d", "text": "points", "type": "number"}]}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "noValue": "unknown", "color": {"mode": "thresholds"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 5}, {"color": "green", "value": 20}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 13, "type": "stat", "title": "Agent allowance", "description": "5-hour points an hour agents may burn so that both windows last.",
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "gridPos": {"x": 10, "y": 24, "w": 5, "h": 4},
+      "targets": [{"datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "refId": "A", "type": "json", "source": "url", "format": "table", "parser": "backend",
+        "url": "http://127.0.0.1:8420/forecast.json", "url_options": {"method": "GET", "data": ""}, "root_selector": "recommend",
+        "columns": [{"selector": "allowance_5h_per_hour", "text": "points an hour", "type": "number"}]}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 1, "noValue": "unknown", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 14, "type": "stat", "title": "Agents' share of the burn", "description": "Share of the last 3 hours' burn that went to agents; the rest is the Manager's own.",
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "gridPos": {"x": 15, "y": 24, "w": 4, "h": 4},
+      "targets": [{"datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "refId": "A", "type": "json", "source": "url", "format": "table", "parser": "backend",
+        "url": "http://127.0.0.1:8420/forecast.json", "url_options": {"method": "GET", "data": ""}, "root_selector": "split",
+        "columns": [{"selector": "agents_share", "text": "share", "type": "number"}]}],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "decimals": 0, "noValue": "unknown", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 15, "type": "stat", "title": "Leftover burn", "description": "5-hour points that may still be burned in the last hour before the 5-hour reset; 0 until then, or when it would hurt the 7-day pace.",
+      "datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "gridPos": {"x": 19, "y": 24, "w": 5, "h": 4},
+      "targets": [{"datasource": {"type": "yesoreyeram-infinity-datasource", "uid": "live"}, "refId": "A", "type": "json", "source": "url", "format": "table", "parser": "backend",
+        "url": "http://127.0.0.1:8420/forecast.json", "url_options": {"method": "GET", "data": ""}, "root_selector": "leftover",
+        "columns": [{"selector": "burn_5h_points", "text": "points", "type": "number"}]}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "noValue": "unknown", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"}
+    },
+    {
+      "id": 16, "type": "table", "title": "When does the user prompt?", "description": "Prompts of the last 28 days by weekday and hour of day (New York standard time, UTC-5): the activity the forecast reserves budget for.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 0, "y": 28, "w": 24, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "table",
+        "queryText": "with p as (select cast(strftime('%w', ts - 18000, 'unixepoch') as integer) as d, cast(strftime('%H', ts - 18000, 'unixepoch') as integer) as h from prompts where ts > unixepoch() - 28 * 86400) select substr('SunMonTueWedThuFriSat', d * 3 + 1, 3) as day, sum(h = 0) as \"00\", sum(h = 1) as \"01\", sum(h = 2) as \"02\", sum(h = 3) as \"03\", sum(h = 4) as \"04\", sum(h = 5) as \"05\", sum(h = 6) as \"06\", sum(h = 7) as \"07\", sum(h = 8) as \"08\", sum(h = 9) as \"09\", sum(h = 10) as \"10\", sum(h = 11) as \"11\", sum(h = 12) as \"12\", sum(h = 13) as \"13\", sum(h = 14) as \"14\", sum(h = 15) as \"15\", sum(h = 16) as \"16\", sum(h = 17) as \"17\", sum(h = 18) as \"18\", sum(h = 19) as \"19\", sum(h = 20) as \"20\", sum(h = 21) as \"21\", sum(h = 22) as \"22\", sum(h = 23) as \"23\" from p group by d order by (d + 6) % 7",
+        "rawQueryText": "with p as (select cast(strftime('%w', ts - 18000, 'unixepoch') as integer) as d, cast(strftime('%H', ts - 18000, 'unixepoch') as integer) as h from prompts where ts > unixepoch() - 28 * 86400) select substr('SunMonTueWedThuFriSat', d * 3 + 1, 3) as day, sum(h = 0) as \"00\", sum(h = 1) as \"01\", sum(h = 2) as \"02\", sum(h = 3) as \"03\", sum(h = 4) as \"04\", sum(h = 5) as \"05\", sum(h = 6) as \"06\", sum(h = 7) as \"07\", sum(h = 8) as \"08\", sum(h = 9) as \"09\", sum(h = 10) as \"10\", sum(h = 11) as \"11\", sum(h = 12) as \"12\", sum(h = 13) as \"13\", sum(h = 14) as \"14\", sum(h = 15) as \"15\", sum(h = 16) as \"16\", sum(h = 17) as \"17\", sum(h = 18) as \"18\", sum(h = 19) as \"19\", sum(h = 20) as \"20\", sum(h = 21) as \"21\", sum(h = 22) as \"22\", sum(h = 23) as \"23\" from p group by d order by (d + 6) % 7"}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "min": 0, "noValue": "no prompts", "color": {"mode": "continuous-BlPu"},
+        "custom": {"align": "center", "cellOptions": {"type": "color-background", "mode": "basic"}}},
+        "overrides": [{"matcher": {"id": "byName", "options": "day"}, "properties": [{"id": "custom.cellOptions", "value": {"type": "auto"}}, {"id": "custom.width", "value": 70}]}]},
+      "options": {"showHeader": true, "cellHeight": "sm"}
+    }
+  ]
+}

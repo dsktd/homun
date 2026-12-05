@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Step 5a of the Neomoon rename: the Elisp prefix homun- becomes neomoon-.
+
+neomoon-rename-elisp [<dir>]          print the plan (default): per module, what is renamed and what is left
+neomoon-rename-elisp [<dir>] write    write container/emacs/homun-obsolete.el and one homun-X.el stub per module
+neomoon-rename-elisp [<dir>] check    exit 1 when those files are not what `write` would write
+
+This script edits no source file. The renames themselves are done by hand (Edit/Write, git mv); the
+script reads the modules listed in MODULES, takes every definition named neomoon-X and generates the
+alias for homun-X: obsolete function aliases, defvaralias for variables (before the defvar, so a
+value the user set under the old name survives), face aliases, and a `provide' stub per old feature.
+Re-run it after each slice; add the slice's features to MODULES first (feature names without prefix).
+
+The plan also lists what a module still needs by hand: macros and structs, strings that build a
+name ("homun-%s", intern), and the old feature names still required or tested in the tree.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+# Features already renamed, as the part after the prefix: homun-dock.el -> neomoon-dock.el
+MODULES = ["dock", "layout-peek", "evil", "stage-anim", "frame-restore", "draft", "board-fx",
+           "neomacs-fx", "stage-livepage", "scroll", "bus-rpc", "stage-kit-buffer", "proc", "haiku",
+           "role", "foot", "work-turn", "work-activity", "version", "md-view", "data",
+           "button", "fold", "expr", "stage-project", "log-box", "layout", "buildlog", "events-check", "progress-timeline", "at-point", "diagram", "stage-rows", "stage-kit-parts", "stage-live", "stage-point", "stage-agent", "stage-bind", "stage-kit",
+           "stage-store", "stage-work", "stage", "work", "api", "menu", "leader", "agenda", "builds", "progress", "freeze-watch", "for-you", "tree", "usage", "host", "trains", "updates", "events", "ask", "activity", "compile", "iface", "clock", "view", "dir", "elc", "paths"]
+
+# Step 5b: symbols that were claude-*, not homun-*.  New prefix -> old prefix, and single names
+# (neomoon-cockpit-dir is a homun- rename, so the cockpit names are listed one by one).
+CLAUDE_PREFIXES = {"neomoon-tools": "claude-homun"}
+CLAUDE_EXACT = {"neomoon-cockpit": "claude-cockpit", "neomoon-cockpit--tab": "claude-cockpit--tab",
+                "neomoon-cockpit-directory": "claude-cockpit-directory",
+                "neomoon-cockpit-profile": "claude-cockpit-profile",
+                "neomoon-cockpit-tab-name": "claude-cockpit-tab-name"}
+# Transient prefixes defined through a macro: new name -> feature that defines it
+MACRO_TRANSIENTS = {"neomoon-tools": "neomoon-tools"}
+# Old feature -> new feature
+CLAUDE_FEATURES = {"claude-homun": "neomoon-tools"}
+
+EL = "container/emacs"
+OUT = f"{EL}/homun-obsolete.el"
+OLD, NEW = "homun-", "neomoon-"
+SYM = r"([^\s()'\"`,]+)"
+DEF = re.compile(r"^\s*\((defun|defsubst|defmacro|cl-defun|cl-defmacro|cl-defgeneric|define-inline|"
+                 r"defvar|defvar-local|defcustom|defconst|defvar-keymap|defface|"
+                 r"define-minor-mode|define-globalized-minor-mode|define-derived-mode|defgroup|transient-define-prefix|transient-define-suffix)\s+"
+                 + SYM, re.M)
+STRUCT = re.compile(r"^\s*\(cl-defstruct\s+", re.M)
+ERROR = re.compile(r"^\s*\(define-error\s+'" + SYM, re.M)
+FUNCTIONS = {"defun", "defsubst", "cl-defun", "cl-defgeneric", "define-inline"}
+TRANSIENTS = {"transient-define-prefix", "transient-define-suffix"}
+MACROS = {"defmacro", "cl-defmacro"}
+VARIABLES = {"defvar", "defvar-local", "defcustom", "defconst", "defvar-keymap"}
+STRING_BUILT = re.compile(r"\"(?:\*)?homun-[^\"]*%[^\"]*\"|\(intern[^)]*\"homun-")
+
+
+# Files whose neomoon- definitions are not renames of homun- ones
+NOT_RENAMES = {"neomoon-backend.el", "neomoon-compat.el", "neomoon-homun.el"}
+
+
+def module_files(root):
+    """Every Elisp file that may define a renamed symbol: a renamed module, or a file not yet renamed
+    that already defines neomoon- names (a variable another module owns, a renamed property)."""
+    files = sorted((root / EL).glob("*.el")) + sorted((root / "container/experiments").glob("*/*.el"))
+    return [p for p in files if p.name not in NOT_RENAMES and p.name != Path(OUT).name]
+
+
+def definitions(path, prefix=NEW):
+    """[(kind, name)] of the neomoon- definitions in a file, with the symbols a mode form defines."""
+    out = []
+    for kind, name in DEF.findall(path.read_text()):
+        if not name.startswith(prefix):
+            continue
+        if kind in TRANSIENTS:
+            out.append(("transient", name))
+        elif kind in FUNCTIONS:
+            out.append(("function", name))
+        elif kind in MACROS:
+            out.append(("macro", name))
+        elif kind in VARIABLES:
+            out.append(("variable", name))
+        elif kind == "defface":
+            out.append(("face", name))
+        elif kind == "define-derived-mode":
+            out.append(("function", name))
+            out += [("variable", f"{name}{s}") for s in ("-hook", "-map", "-syntax-table", "-abbrev-table")]
+        elif kind in ("define-minor-mode", "define-globalized-minor-mode"):
+            out += [("function", name), ("variable", name), ("variable", f"{name}-hook"), ("variable", f"{name}-map")]
+        elif kind == "defgroup":
+            out.append(("group", name))
+    text = path.read_text()
+    for m in STRUCT.finditer(text):
+        out += struct_definitions(text, m.end(), prefix)
+    out += [("error", n) for n in ERROR.findall(text) if n.startswith(prefix)]
+    return out
+
+
+def read_sexp(text, i):
+    """(value, next index) of the s-expression at text[i:]: a list, a string or an atom, comments skipped."""
+    while True:
+        while text[i].isspace():
+            i += 1
+        if text[i] != ";":
+            break
+        i = text.index("\n", i)
+    c = text[i]
+    if c == "(":
+        out, i = [], i + 1
+        while True:
+            while text[i].isspace() or text[i] == ";":
+                i = text.index("\n", i) if text[i] == ";" else i + 1
+            if text[i] == ")":
+                return out, i + 1
+            v, i = read_sexp(text, i)
+            out.append(v)
+    if c == '"':
+        j = i + 1
+        while text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        return text[i:j + 1], j + 1
+    if c in "'`,#":
+        return read_sexp(text, i + 1)
+    if c == "?":
+        j = i + 2 + (text[i + 1] == "\\")
+        return text[i:j], j
+    j = i
+    while not text[j].isspace() and text[j] not in "()\";":
+        j += 1
+    return text[i:j], j
+
+
+def struct_definitions(text, i, prefix=NEW):
+    """The symbols a cl-defstruct whose name starts at text[i] defines: type, constructors, predicate,
+    accessors and copier."""
+    head, i = read_sexp(text, i)
+    name, opts = (head, []) if isinstance(head, str) else (head[0], head[1:])
+    if not name.startswith(prefix):
+        return []
+    conc, copier, pred, ctors, included = f"{name}-", f"copy-{name}", f"{name}-p", [], False
+    for o in opts:
+        key, args = (o, []) if isinstance(o, str) else (o[0], o[1:])
+        if key == ":conc-name":
+            conc = "" if not args or args[0] in ("nil", '""') else args[0].strip('"')
+        elif key == ":constructor" and args:
+            ctors.append(None if args[0] == "nil" else args[0])
+        elif key == ":copier" and args:
+            copier = None if args[0] == "nil" else args[0]
+        elif key == ":predicate" and args:
+            pred = None if args[0] == "nil" else args[0]
+        elif key == ":include":
+            included = True
+    if not ctors:
+        ctors = [f"make-{name}"]
+    slots = []
+    while True:
+        while text[i].isspace():
+            i += 1
+        if text[i] == ")":
+            break
+        v, i = read_sexp(text, i)
+        if isinstance(v, str) and v.startswith('"'):
+            continue
+        slots.append(v if isinstance(v, str) else v[0])
+    out = [("type", name)]
+    out += [("function", c) for c in ctors if c]
+    out += [("function", x) for x in (pred, copier) if x]
+    out += [("function", f"{conc}{s}") for s in slots]
+    if included:
+        out.append(("manual", f"{name} includes another struct: check its inherited accessors"))
+    return out
+
+
+def old_of(name):
+    if name in CLAUDE_EXACT:
+        return CLAUDE_EXACT[name]
+    for new, old in CLAUDE_PREFIXES.items():
+        if name.startswith(new):
+            return old + name[len(new):]
+    return name.replace(NEW, OLD, 1)
+
+
+def generate(root):
+    aliases, manual, seen = [], [], set()  # seen: a `(defvar x)' declaration repeats a name
+    for path in module_files(root):
+        for kind, name in definitions(path):
+            key = ("function" if kind == "macro" else kind, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            old = old_of(name)
+            if kind == "function":
+                aliases.append(f"(define-obsolete-function-alias '{old} '{name} \"neomoon 5a\")")
+            elif kind == "transient":
+                # transient keeps a prefix's layout on the symbol: share the plist, so `transient-append-suffix'
+                # on the old name edits the new prefix (put on an existing key changes the shared cell)
+                aliases.append(f"(define-obsolete-function-alias '{old} '{name} \"neomoon 5a\")\n"
+                               f"(with-eval-after-load '{path.stem} (setplist '{old} (symbol-plist '{name})))")
+            elif kind == "macro":
+                aliases.append(f"(define-obsolete-function-alias '{old} '{name} \"neomoon 5a\")")  # an alias of a macro expands
+            elif kind == "variable":
+                # a running daemon may hold the old variable already (a buffer-local one cannot become an alias)
+                aliases.append(f"(ignore-errors (define-obsolete-variable-alias '{old} '{name} \"neomoon 5a\"))")
+            elif kind == "type":
+                aliases.append(f"(cl-deftype {old} () '{name})")
+            elif kind == "error":  # signalling the old name is caught by a handler of the new one
+                # set by hand: `define-error' of an unknown parent fails before Emacs 31
+                aliases.append(f"(put '{old} 'error-conditions '({old} {name} error))\n"
+                               f"(put '{old} 'error-message \"Old name of `{name}'\")")
+            elif kind == "group":
+                aliases.append(f"(defgroup {old} nil \"Old name of the `{name}' group.\" :group '{name})")
+            elif kind == "face":
+                aliases.append(f"(define-obsolete-face-alias '{old} '{name} \"neomoon 5a\")")
+            else:
+                manual.append(f"{path.name}: {name}")
+    # Prefixes a macro defines (neomoon-tools--define), so the scan above does not see them
+    for new, feature in MACRO_TRANSIENTS.items():
+        old = old_of(new)
+        aliases.append(f"(define-obsolete-function-alias '{old} '{new} \"neomoon 5a\")\n"
+                       f"(with-eval-after-load '{feature} (setplist '{old} (symbol-plist '{new})))")
+    text = [
+        ";;; homun-obsolete.el --- Old homun- names for the neomoon- Elisp  -*- lexical-binding: t -*-",
+        "",
+        ";; Generated by bin/neomoon-rename-elisp; do not edit.  Loaded before any renamed file (each one",
+        ";; requires it), so a variable alias exists before its defvar and a value the user set under the",
+        ";; old name carries over.  Removed in step 13.",
+        "",
+        ";;; Code:",
+        "",
+        "(require 'cl-lib)",
+        "",
+        *aliases,
+        "",
+        ";; An old feature counts as provided once the new one is, so a host's `with-eval-after-load'",
+        ";; on the old name still runs when only the new file is loaded.",
+        *[f"(with-eval-after-load '{NEW}{m} (provide '{OLD}{m}))" for m in MODULES],
+        *[f"(with-eval-after-load '{new} (provide '{old}))" for old, new in CLAUDE_FEATURES.items()],
+        "",
+        "(provide 'homun-obsolete)",
+        ";;; homun-obsolete.el ends here",
+        "",
+    ]
+    return "\n".join(text), manual
+
+
+def stub_files(root):
+    """{path: text}: homun-X.el for each renamed neomoon-X.el, loading the new feature."""
+    out = {}
+    for old, new in [(OLD + m, NEW + m) for m in MODULES] + list(CLAUDE_FEATURES.items()):
+        out[root / EL / f"{old}.el"] = "\n".join([
+            f";;; {old}.el --- Old name of {new}  -*- lexical-binding: t -*-",
+            "",
+            ";; Generated by bin/neomoon-rename-elisp; do not edit.  Removed in step 13.",
+            "",
+            ";;; Code:",
+            "",
+            f"(require '{new})",
+            f"(provide '{old})",
+            f";;; {old}.el ends here",
+            "",
+        ])
+    return out
+
+
+def tracked(root):
+    import subprocess
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
+    return [root / r for r in out.decode().split("\0") if r.endswith((".el", ".sh", ".nu", ".md", ".py", ".nix", ".json", ".toml", ".org", ".conf", ".rs", ".go", ".yml"))]
+
+
+def plan(root):
+    text, manual = generate(root)
+    print(f"modules renamed: {len(MODULES)} ({', '.join(MODULES)})")
+    print(f"aliases generated: {text.count('define-obsolete') + text.count('defalias')}, "
+          f"stub files: {len(stub_files(root))}")
+    for m in manual:
+        print(f"by hand (no alias generated): {m}")
+    for path in module_files(root):
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if STRING_BUILT.search(line):
+                print(f"{path.relative_to(root)}:{n}: builds a name from a string: {line.strip()}")
+    old_features = [OLD + m for m in MODULES] + list(CLAUDE_FEATURES)
+    for path in tracked(root):
+        if path.name in (Path(OUT).name, Path(__file__).name) or path.is_symlink() or not path.exists():
+            continue
+        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            for f in old_features:
+                if re.search(rf"\((require|featurep|provide) '{re.escape(f)}\)|\(load[^)]*\"{re.escape(f)}\"|'{re.escape(f)}\b", line):
+                    print(f"{path.relative_to(root)}:{n}: old feature name {f}: {line.strip()}")
+    left = 0
+    for path in sorted((root / EL).glob(f"{OLD}*.el")):
+        left += len(set(re.findall(rf"\b{OLD}[\w/+*:<>=!?-]+", path.read_text())))
+    print(f"homun- symbols still named in container/emacs/homun-*.el: {left} (files: "
+          f"{len(list((root / EL).glob(f'{OLD}*.el')))})")
+
+
+TOKEN = re.compile(rf"(?<![\w-]){OLD}[\w/+*:<>=!?-]*")
+
+
+def refs(root, modules):
+    """For homun-M.el not yet renamed: the replace_all strings that rename it safely, per file.
+
+    A root `homun-M` is safe when every token in the tree that starts with it (`homun-M`,
+    `homun-M-...`) is defined by the modules named; else the exact symbols are listed and the
+    colliding tokens named.  Edit replace_all is a plain substring replace, so a root is only
+    safe without a collision.
+    """
+    tokens = {}
+    for path in tracked(root):
+        if path.name in (Path(OUT).name, Path(__file__).name) or path.is_symlink() or not path.exists():
+            continue
+        for t in TOKEN.findall(path.read_text(errors="replace")):
+            tokens.setdefault(t.rstrip("-"), set()).add(path.relative_to(root))
+    for m in modules:
+        r = f"{OLD}{m}"
+        under = {t for t in tokens if t == r or t.startswith(r + "-")}
+        # Owned: defined by the module, or named only in the module and its own test file
+        own_files = {Path(EL) / f"{r}.el", Path("tests/el") / f"{r}-test.el"}
+        owned = {n for _, n in definitions(root / EL / f"{r}.el", OLD)} | {r}
+        owned |= {t for t, fs in tokens.items() if fs <= own_files}
+        bad =sorted(t for t in under if t not in owned)
+        print(f"== {m}: root `{r}`")
+        if bad:
+            print(f"   COLLISION, rename by exact symbol; not defined here: {', '.join(bad)}")
+            syms = sorted(t for t in under if t in owned)
+        else:
+            syms = [r]
+        for s in syms:
+            files = sorted({str(f) for t in under if t == s or t.startswith(s + "-") for f in tokens[t]})
+            print(f"   replace_all `{s}` -> `{NEW}{s[len(OLD):]}` in: {' '.join(files)}")
+        foreign = sorted(n for n in owned if not n.startswith(r))
+        if foreign:
+            print(f"   defined here under another root, rename by exact symbol: {', '.join(foreign)}")
+            for s in foreign:
+                print(f"   replace_all `{s}` in: {' '.join(sorted(map(str, tokens.get(s, ()))))}")
+
+
+def main(argv):
+    if "refs" in argv:
+        rest = [a for a in argv if a != "refs"]
+        refs(Path(".").resolve(), rest)
+        return 0
+    args = [a for a in argv if a not in ("write", "check", "plan")]
+    mode = next((a for a in argv if a in ("write", "check")), "plan")
+    root = Path(args[0] if args else ".").resolve()
+    if mode == "plan":
+        plan(root)
+        return 0
+    text, _ = generate(root)
+    files = {root / OUT: text, **stub_files(root)}
+    if mode == "write":
+        for path, body in files.items():
+            path.write_text(body)
+            print(f"wrote {path.relative_to(root)}")
+        return 0
+    stale = [p for p, body in files.items() if not p.is_file() or p.read_text() != body]
+    for p in stale:
+        print(f"{p.relative_to(root)} is out of date: run bin/neomoon-rename-elisp write")
+    return 1 if stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

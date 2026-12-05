@@ -1,0 +1,2 @@
+{"type": "user", "uuid": "p1", "timestamp": "2026-11-18T03:51:22.000Z", "message": {"role": "user", "content": "What changed?"}}
+{"type": "assistant", "uuid": "a1", "timestamp": "2026-11-18T03:51:25.000Z", "message": {"id": "m1", "content": [{"type": "text", "text": "Done:\n- fixed the lock\n  ```more\n  It was held across the fetch.\n  Now released first.\n  ```\n- next point\n"}]}}

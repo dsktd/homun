@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""The gates of the new tree, container/emacs-next/ (design/neomoon-next/PLAN.md).
+
+neomoon-next-check [<dir>]            every check below, then the ERT files of tests/el-next
+neomoon-next-check [<dir>] static     only the checks that read the files (no Emacs)
+neomoon-next-check [<dir>] counts     the size of every module against its cap
+
+Checks, one `file:line: message` line per failure, exit 1 when there is any:
+  size      each top-level module is under its cap in tests/neomoon-next-caps.json (a module with no cap
+            fails: name its cap and the reason there), and the total is under the core gate (15,000).
+            Apps (emacs-next/apps/) and the phone client (emacs-next/phone/) are not core and not counted.
+  timers    run-with-timer, run-at-time and run-with-idle-timer only in nm-sched.el (P9).
+  reads     insert-file-contents only in nm-source.el and nm-state.el: no view reads a file (P1). The
+            device's boot (phone/nm-boot.el) reads its own files: it runs before the replica is loaded.
+  writers   only nm-shim, nm-source and nm-state call nm-state-load, -apply, -drop or -set-meta (P1).
+  apps      core never requires an app (P10).
+  paths     no user name or /home/ path in the tree (P6).
+  compile   every .el byte-compiles without a warning, each in its own Emacs.
+  tests     every tests/el-next/*-test.el passes in its own Emacs with a temp HOME (bin/neom-ert's load path).
+The Emacs is $NEOMOON_GATE_EMACS, else the suite's (tests/el/emacs.nix); none found is a failure.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+CAPS = "tests/neomoon-next-caps.json"
+TREE = "container/emacs-next"
+TIMER = re.compile(r"\((?:run-with-timer|run-at-time|run-with-idle-timer)\b")
+READ = re.compile(r"\(insert-file-contents(?:-literally)?\b")
+WRITE = re.compile(r"\(nm-state-(?:load|apply|drop|set-meta)\b")
+REQUIRE = re.compile(r"\((?:require|load|autoload)\s+'?\(?\"?([\w-]+)")
+READERS = {"nm-source.el", "nm-state.el", "phone/nm-boot.el"}  # the boot runs before there is a replica
+WRITERS = {"nm-shim.el", "nm-source.el", "nm-state.el"}
+
+
+def sources(root):
+    """Every .el of the tree, as (path relative to the tree, path); symlinks left out."""
+    base = Path(root) / TREE
+    return sorted((p.relative_to(base).as_posix(), p) for p in base.rglob("*.el") if p.is_file() and not p.is_symlink())
+
+
+def code_lines(path):
+    """(number, text) of the lines of PATH that are not comments."""
+    for n, text in enumerate(path.read_text(errors="replace").splitlines(), 1):
+        if not text.lstrip().startswith(";"):
+            yield n, text
+
+
+def size(root):
+    caps = json.loads((Path(root) / CAPS).read_text())
+    found, total = [], 0
+    for rel, path in sources(root):
+        if "/" in rel:
+            continue
+        lines = path.read_text(errors="replace").count("\n")
+        total += lines
+        cap = caps["modules"].get(rel)
+        if cap is None:
+            found.append(f"{TREE}/{rel}: no cap in {CAPS}: add one with the reason")
+        elif lines > cap:
+            found.append(f"{TREE}/{rel}: {lines} lines, over its cap {cap} in {CAPS}: cut code or raise the cap with a reason")
+    if total > caps["total"]:
+        found.append(f"{TREE}: {total} lines, over the core gate {caps['total']}")
+    return found, total, caps
+
+
+def scan(root):
+    found = []
+    apps = {Path(rel).stem for rel, _ in sources(root) if rel.startswith("apps/")}
+    for rel, path in sources(root):
+        core = "/" not in rel
+        for n, text in code_lines(path):
+            at = f"{TREE}/{rel}:{n}"
+            if TIMER.search(text) and rel != "nm-sched.el":
+                found.append(f"{at}: a timer outside nm-sched.el: use nm-idle or nm-defer")
+            if READ.search(text) and rel not in READERS:
+                found.append(f"{at}: insert-file-contents outside nm-source.el and nm-state.el: read through the replica")
+            if WRITE.search(text) and rel not in WRITERS:
+                found.append(f"{at}: only nm-shim and nm-source write the replica")
+            if core:
+                for dep in REQUIRE.findall(text):
+                    if dep in apps:
+                        found.append(f"{at}: core requires the app {dep}: offer a point instead")
+            if re.search(r"purplg|/home/", text):
+                found.append(f"{at}: a user name or /home/ path: derive paths from nm-root")
+    return found
+
+
+def emacs(root):
+    named = os.environ.get("NEOMOON_GATE_EMACS")
+    if named:
+        return named
+    nix = Path(root) / "tests/el/emacs.nix"
+    p = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "-f", str(nix)], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"no Emacs: {' '.join(p.stderr.split())[-200:]}")
+    return p.stdout.strip() + "/bin/emacs"
+
+
+def compile_all(root, exe):
+    base = Path(root) / TREE
+
+    def one(item):
+        rel, path = item
+        with tempfile.TemporaryDirectory() as tmp:
+            p = subprocess.run([exe, "-Q", "--batch", "-L", str(base), "-L", str(base / "apps"), "-L", str(base / "phone"),
+                                "--eval", f'(setq byte-compile-dest-file-function (lambda (_) "{tmp}/out.elc"))',
+                                "-f", "batch-byte-compile", str(path)], capture_output=True, text=True)
+        found = [f"{TREE}/{rel}: {line}" for line in p.stderr.splitlines() if re.search(r"(Warning|Error): ", line)]
+        return found or ([f"{TREE}/{rel}: does not byte-compile: {p.stderr.strip()[-300:]}"] if p.returncode else [])
+
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        return [line for lines in pool.map(one, sources(root)) for line in lines]
+
+
+def run_tests(root, exe):
+    root = Path(root)
+    tests = sorted((root / "tests/el-next").glob("*-test.el"))
+
+    def one(path):
+        with tempfile.TemporaryDirectory(prefix="nm-test-home-", dir="/var/tmp") as home:
+            env = dict(os.environ, HOME=home)
+            p = subprocess.run([exe, "-Q", "--batch", "-L", str(root / TREE), "-L", str(root / TREE / "apps"),
+                                "-L", str(root / TREE / "phone"), "-L", str(root / "tests/el-next"), "-l", str(path), "--eval", "(ert-run-tests-batch-and-exit t)"],
+                               capture_output=True, text=True, env=env, timeout=300)
+        if p.returncode:
+            tail = " | ".join((p.stdout + p.stderr).strip().splitlines()[-6:])
+            return [f"tests/el-next/{path.name}: failed: {tail}"]
+        return []
+
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        return [line for lines in pool.map(one, tests) for line in lines]
+
+
+def main(argv):
+    root = argv[0] if argv and argv[0] not in ("static", "counts") else "."
+    if not (Path(root) / TREE).is_dir():
+        print(f"{TREE}: missing")
+        return 1
+    found, total, caps = size(root)
+    if "counts" in argv:
+        for rel, path in sources(root):
+            if "/" not in rel:
+                print(f"{path.read_text(errors='replace').count(chr(10)):6} / {caps['modules'].get(rel, '-'):>5} {rel}")
+        print(f"{total:6} / {caps['total']:>5} total")
+        return 0
+    found += scan(root)
+    if "static" not in argv:
+        try:
+            exe = emacs(root)
+            found += compile_all(root, exe) + run_tests(root, exe)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            found.append(f"emacs-next not compiled or tested: {e}")
+    print("\n".join(found))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

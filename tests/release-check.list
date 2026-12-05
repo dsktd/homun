@@ -1,0 +1,14 @@
+# The tests `bin/homun-release-check` runs at the end of a release's landings, before it is released.
+# One path per line, relative to the repository root (a .py runs with python3, a .sh with sh); # comments.
+# The landing gate runs no tests: keep this list short and to the tests that guard the most.
+tests/py/test_land.py
+tests/py/test_gate.py
+tests/py/test_lease.py
+tests/py/test_tree.py
+tests/py/test_bus.py
+tests/py/test_roles.py
+tests/py/test_registry.py
+tests/py/test_permission_hook.py
+tests/py/test_errwatch.py
+tests/neomoon-view-core-test.sh
+tests/transcript-ert-test.sh

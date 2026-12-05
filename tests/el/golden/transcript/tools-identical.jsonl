@@ -1,0 +1,16 @@
+{"type": "user", "uuid": "u1", "timestamp": "2026-11-18T03:51:00.000Z", "message": {"role": "user", "content": "List the files"}}
+{"type": "assistant", "uuid": "a11", "timestamp": "2026-11-18T03:51:01.000Z", "message": {"id": "m11", "content": [{"type": "tool_use", "id": "toolu_11", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r11", "timestamp": "2026-11-18T03:51:01.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_11", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "assistant", "uuid": "a12", "timestamp": "2026-11-18T03:51:02.000Z", "message": {"id": "m12", "content": [{"type": "tool_use", "id": "toolu_12", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r12", "timestamp": "2026-11-18T03:51:02.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_12", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "assistant", "uuid": "a13", "timestamp": "2026-11-18T03:51:03.000Z", "message": {"id": "m13", "content": [{"type": "tool_use", "id": "toolu_13", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r13", "timestamp": "2026-11-18T03:51:03.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_13", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "assistant", "uuid": "a19", "timestamp": "2026-11-18T03:51:09.000Z", "message": {"id": "m19", "content": [{"type": "text", "text": "Listed it three times."}]}}
+{"type": "user", "uuid": "u2", "timestamp": "2026-11-18T03:52:00.000Z", "message": {"role": "user", "content": "Again please"}}
+{"type": "assistant", "uuid": "a21", "timestamp": "2026-11-18T03:52:01.000Z", "message": {"id": "m21", "content": [{"type": "tool_use", "id": "toolu_21", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r21", "timestamp": "2026-11-18T03:52:01.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_21", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "assistant", "uuid": "a22", "timestamp": "2026-11-18T03:52:02.000Z", "message": {"id": "m22", "content": [{"type": "tool_use", "id": "toolu_22", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r22", "timestamp": "2026-11-18T03:52:02.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_22", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "assistant", "uuid": "a23", "timestamp": "2026-11-18T03:52:03.000Z", "message": {"id": "m23", "content": [{"type": "tool_use", "id": "toolu_23", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r23", "timestamp": "2026-11-18T03:52:03.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_23", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "assistant", "uuid": "a29", "timestamp": "2026-11-18T03:52:09.000Z", "message": {"id": "m29", "content": [{"type": "text", "text": "Listed it three times again."}]}}

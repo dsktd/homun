@@ -1,0 +1,38 @@
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+Do things
+
+⟦tool toolu_t0 closed⟧
+✎ new.nu  +2 −0 ✓ 1 line
+⟦tool toolu_t1 closed⟧
+▶ Fix the gate · general-purpose ✓ 2 lines
+⟦tool toolu_t2 closed⟧
+✉ mechanic · gate is red ✓ delivered
+⟦tool toolu_t3 closed⟧
+🧩 emacs · buffer_get  buffer=*scratch* max=20  → hello ✓ 3 lines
+⟦tool toolu_t4 closed⟧
+🧩 homeassistant · render_template  template={{ now() }}  → 2026 ✓ 1 line
+⟦tool toolu_t5 closed⟧
+📄 run.nu  lines 10–14 ✓ 5 lines
+⟦tool toolu_t6 closed⟧
+📄 lib.nu  lines 1–2 ✓ 2 lines
+⟦tool toolu_t7 closed⟧
+🔍 fmt-tool  in /w/container  → 3 files ✓ 3 lines
+⟦tool toolu_t8 closed⟧
+🔍 **/*.el  in /w  → 2 files ✓ 2 lines
+⟦tool toolu_t9 closed⟧
+🌐 example.org · summarise the page ✓ 2 lines
+⟦tool toolu_t10 closed⟧
+🌐 emacs overlays  → 2 results ✓ 1 line
+⟦tool toolu_t11 closed⟧
+☑ 1/3 todos  · Testing it ✓ 1 line
+⟦tool toolu_t12 closed⟧
+🔍 nope( ✗ error
+⟦tool toolu_t13 closed⟧
+▶ Refactor stage 4 · general-purpose ⋯ running
+⟦tool toolu_t14 closed⟧
+✉ Refactor stage 4 · use the new API ✓ delivered
+⟦tool toolu_t15 closed⟧
+🧩 emacs · buffer_get  buffer=*scratch* max=20  → hello ✓ 3 lines

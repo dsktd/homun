@@ -1,0 +1,22 @@
+claude-transcript-mode     ]]        claude-transcript-view-node-next
+claude-transcript-mode     [[        claude-transcript-view-node-prev
+claude-transcript-mode     ^         claude-transcript-view-node-up
+claude-transcript-mode     TAB       claude-transcript-view-toggle
+claude-transcript-mode     <backtab> claude-transcript-view-cycle
+claude-transcript-mode     RET       claude-transcript-visit
+claude-transcript-mode     w         claude-transcript-copy
+claude-transcript-mode     gr        claude-transcript-refresh
+claude-transcript-mode     q         quit-window
+claude-transcript-mode     i         claude-transcript-focus-compose
+claude-transcript-mode     a         claude-transcript-focus-compose
+claude-transcript-mode     I         claude-transcript-focus-compose
+claude-transcript-mode     A         claude-transcript-focus-compose
+claude-transcript-mode     o         claude-transcript-focus-compose
+claude-transcript-mode     O         claude-transcript-focus-compose
+claude-transcript-mode     gs        claude-transcript-search
+claude-transcript-mode     g/        claude-transcript-past
+claude-transcript-mode     gb        neomoon-ask
+claude-transcript-mode     G         claude-transcript-goto-end
+claude-transcript-mode     ?         neomoon-menu-transcript
+claude-transcript-mode     n         evil-search-next
+claude-transcript-mode     C-c C-w   claude-transcript-copy-block

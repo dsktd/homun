@@ -1,0 +1,63 @@
+{
+  "session": {
+    "v": 1,
+    "id": "s1",
+    "role": "manager",
+    "backend": "claude",
+    "mode": "headless",
+    "model": "m",
+    "cwd": "/w",
+    "state": "idle",
+    "started": 1.0,
+    "epoch": "e1"
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "n": 1,
+      "state": "interrupted",
+      "started": 2.0,
+      "ended": 5.0,
+      "usage": null
+    }
+  ],
+  "blocks": [
+    {
+      "id": "u0",
+      "turn": "t1",
+      "type": "user",
+      "text": "long",
+      "device": "host",
+      "state": "closed",
+      "text_fallback": "long"
+    },
+    {
+      "id": "m1:0",
+      "turn": "t1",
+      "type": "tool_use",
+      "use_id": "tu1",
+      "tool": "Write",
+      "input": {},
+      "started": 3.0,
+      "state": "closed",
+      "text_fallback": "[Write] "
+    }
+  ],
+  "stream": {
+    "message": "",
+    "block": "",
+    "text_tail": "",
+    "tool": "",
+    "input_partial": "",
+    "at": 0.0
+  },
+  "permissions": [],
+  "todos": [],
+  "agents": [],
+  "usage": {
+    "context_tokens": 0,
+    "cost_usd": 0.0,
+    "rate_limits": {},
+    "at": 5.0
+  }
+}

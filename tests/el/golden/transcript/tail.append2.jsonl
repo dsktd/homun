@@ -1,0 +1,1 @@
+{"type": "assistant", "uuid": "a1", "parentUuid": "a0", "timestamp": "2026-11-18T03:51:30.000Z", "message": {"id": "m1", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Rebuild? [Yes](homun:click/yes) or [No](homun:click/no)\nVolume [40%](homun:meter?id=vol&value=0.4)"}]}}

@@ -1,0 +1,101 @@
+;;; claude-gc-test.el --- ERT for idle collection -*- lexical-binding: t -*-
+;; emacs --batch -L container/emacs -l tests/el/claude-gc-test.el -f ert-run-tests-batch-and-exit
+
+(require 'ert)
+(require 'cl-lib)
+(require 'claude-gc)
+
+(ert-deftest claude-gc-idle-delay-is-short ()
+  (should (numberp claude-gc-idle-delay))
+  (should (<= claude-gc-idle-delay 5)))
+
+(ert-deftest claude-gc-after-reload-uses-an-idle-timer ()
+  (let (args)
+    (cl-letf (((symbol-function 'neomoon-sched-after-idle)
+               (lambda (secs &rest _) (setq args secs) nil)))
+      (claude-gc-after-reload))
+    (should (equal args claude-gc-idle-delay))))
+
+(ert-deftest claude-gc-after-reload-skips-small-heaps ()
+  (let ((claude-gc--mark (claude-gc--consed)) (ran nil) fn)
+    (cl-letf (((symbol-function 'neomoon-sched-after-idle)
+               (lambda (_s f &rest _) (setq fn f) nil))
+              ((symbol-function 'garbage-collect) (lambda () (setq ran t))))
+      (claude-gc-after-reload)
+      (funcall fn)
+      (should-not ran)
+      (setq claude-gc--mark (- claude-gc--mark (* 2 gc-cons-threshold)))
+      (funcall fn)
+      (should ran))))
+
+(ert-deftest claude-gc-idle-collect-needs-allocation ()
+  (let ((claude-gc--mark (claude-gc--consed)) (ran 0))
+    (cl-letf (((symbol-function 'garbage-collect) (lambda () (cl-incf ran))))
+      (claude-gc--idle-collect)
+      (should (= ran 0))
+      (setq claude-gc--mark (- claude-gc--mark (* 2 claude-gc-idle-threshold)))
+      (claude-gc--idle-collect)
+      (should (= ran 1)))))
+
+(ert-deftest claude-gc-slow-collection-is-reported ()
+  (let ((claude-gc--elapsed 0.0) (gc-elapsed 0.5) seen)
+    (cl-letf (((symbol-function 'claude-errwatch-record)
+               (lambda (kind &rest _) (push kind seen))))
+      (claude-gc--after)
+      (should-not seen)
+      (setq gc-elapsed 3.0)
+      (claude-gc--after)
+      (should (equal seen '("slow-gc"))))))
+
+(ert-deftest claude-gc-neomacs-never-collects-explicitly-nor-reports-banked-time ()
+  (let ((collected 0) (claude-gc--elapsed 0.0) (gc-elapsed 47.1) seen)
+    (cl-letf (((symbol-function 'claude-gc--neomacs-p) (lambda () t))
+              ((symbol-function 'garbage-collect) (lambda () (cl-incf collected)))
+              ((symbol-function 'claude-errwatch-record)
+               (lambda (kind &rest _) (push kind seen))))
+      (claude-gc--collect)
+      (claude-gc--after)
+      (should (= collected 0))
+      (should-not seen))))
+
+(ert-deftest claude-gc-first-delta-starts-at-load ()
+  (should (>= claude-gc--elapsed 0.0))
+  (should (<= claude-gc--elapsed gc-elapsed)))
+
+;; Away a long while: collect now and on a repeating timer; back: the timer stops
+(ert-deftest claude-gc-away-collects-until-the-user-returns ()
+  (let ((claude-gc-away-after 600) (idle 700) (collected 0))
+    (neomoon-sched-cancel 'gc-away)
+    (cl-letf (((symbol-function 'current-idle-time)
+               (lambda () (and idle (seconds-to-time idle))))
+              ((symbol-function 'garbage-collect) (lambda () (cl-incf collected))))
+      (unwind-protect
+          (progn
+            (claude-gc--away-start)
+            (should (= collected 1))
+            (should (neomoon-sched-next-time 'gc-away))
+            ;; A second idle notice starts no second timer
+            (let ((due (neomoon-sched-next-time 'gc-away)))
+              (claude-gc--away-start)
+              (should (= (neomoon-sched-next-time 'gc-away) due))
+              (should (= collected 1)))
+            (claude-gc--away-tick)
+            (should (= collected 2))
+            ;; A command ran: not idle, so no collection and the timer is gone
+            (setq idle nil)
+            (claude-gc--away-tick)
+            (should (= collected 2))
+            (should-not (neomoon-sched-next-time 'gc-away)))
+        (claude-gc--away-stop)))))
+
+(ert-deftest claude-gc-away-off-collects-nothing ()
+  (let ((claude-gc-away-after nil) (collected 0))
+    (neomoon-sched-cancel 'gc-away)
+    (cl-letf (((symbol-function 'current-idle-time) (lambda () (seconds-to-time 99999)))
+              ((symbol-function 'garbage-collect) (lambda () (cl-incf collected))))
+      (claude-gc--away-start)
+      (should-not (neomoon-sched-next-time 'gc-away))
+      (should-not (claude-gc--away-p))
+      (should (= collected 0)))))
+
+;;; claude-gc-test.el ends here

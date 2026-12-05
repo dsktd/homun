@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""The gates a launcher tree must pass before its container code may go live.
+
+neom-gate [<dir>] fast
+    The landing gate: static checks only, no test suite, seconds. Of the files <dir> changes against main it
+    checks: conflict markers (all tracked text), `sh -n`, py_compile, nu-check, valid JSON, and for the changed
+    container/emacs/*.el reads to the end, byte-compiles without an error or warning, and loads in a clean
+    `emacs -Q`. When anything under container/emacs changed it also runs bin/homun-golden (golden renders of the
+    board, a transcript fixture and a lit chip against tests/golden/render.txt, about a second). When spec/, the daemon's
+    session code (its src/session) or tests/contract/shim-traces.json changed, with or without `fast`, it runs
+    bin/neom-spec check (the Lean models of the session shim and the repair lease: proofs, axioms, vectors, their replay; seconds). It always runs tests/el/claude-remote-fonts-test.el (cheap, guards the phone font), plus the ERT files covering the change, each in its own Emacs (tests/el/X-test.el and X-*-test.el, also in container/emacs/widgetry/test/ for container/emacs/widgetry/X.el, for each changed container/emacs/X.el, and changed test files; none run, with a note, above 15) and no other Python, Nushell or ERT tests, and no Neomoon start (neom-gate without `fast` does).
+neom-gate [<dir>]
+    Check <dir> (default: the current directory), a checkout of the launcher, and print one line
+    per failure. Syntax, plus the Python unit tests:
+      - container/entrypoint.sh and container/start.sh exist
+      - no tracked text file has a line starting with a conflict marker (<<<<<<<, =======, >>>>>>>) or a run of `> > > > > `
+      - every shell script under container/ reads with `sh -n`
+      - every Python script under container/ and bin/ compiles
+      - every Nushell script under container/ and bin/ parses (`nu-check`), when nu is installed
+      - every container/emacs/*.el changed against main loads in a clean `emacs -Q` (only the fetch set, as on the phone, and the
+        ELPA packages the gateway ships, on load-path) without a void-function; other load errors (a package missing here) do not count
+      - every container/emacs/*.el and container/emacs/widgetry/*.el changed against main byte-compiles without a warning, each in
+        its own fresh Emacs (one shared Emacs hides the warnings a file loaded earlier answers), with the Emacs of the ERT suite
+        (tests/el/emacs.nix) and its load path; one `file:line:col: Warning: ...` line per warning
+      - every container/emacs/*.el reads to its end, has no defun/defmacro with a default value in its arglist, and byte-compiles without an Error or Malformed message
+      - Neomoon starts: a fresh `emacs -Q --batch` with no -L loads container/emacs/init.el, neomoon.el and the cockpit.el stub by absolute path
+        (a require before the directory is on load-path fails; ELPA packages the Emacs lacks are stubbed, not failures)
+      - the ERT suite of the files this tree changes and their dependents (a changed container/emacs file, every file
+        requiring it, transitively, and the test files mentioning any of them); all of it with NEOMOON_GATE_ERT=all or
+        when tests/el/run.sh or emacs.nix change (the whole suite is a minute or more, too slow for every landing)
+      - the new tree container/emacs-next: bin/neomoon-next-check (size caps, no timers outside nm-sched, no file reads outside
+        nm-source and nm-state, no app required by core); when the tree or tests/el-next changed, also its byte-compile with
+        zero warnings and its ERT files, each in its own Emacs
+      - every tests/py/test_*.py passes, one process each, in parallel (test_gate and test_land are skipped:
+        the first runs this gate, the second takes a minute)
+    Every Elisp check runs the Emacs of the ERT suite (tests/el/emacs.nix of <dir>, else of this checkout), built
+    with nix once and its store path kept a day in ~/.cache/neomoon/gate-emacs. A tree with Elisp fails with one
+    `Elisp not checked: ...` line when that Emacs cannot be had (no nix, a failed build). On a host without nix,
+    NEOMOON_GATE_EMACS=<emacs> names the Emacs to use instead.
+    A Nushell check is skipped when nu is missing (shell and Python are always there). Exit: 0 passed,
+    1 failed. Used by neom-land before main moves and by the host's live sync before it advances.
+"""
+
+import hashlib
+import json
+import os
+import py_compile
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+READ_ALL = """(dolist (f command-line-args-left)
+  (with-temp-buffer
+    (set-syntax-table emacs-lisp-mode-syntax-table)
+    (insert-file-contents f)
+    (goto-char (point-min))
+    (condition-case e
+        (while (progn (forward-comment (point-max)) (not (eobp)))
+          (let ((form (read (current-buffer))))
+            ;; a plain defun or defmacro takes symbols only: a default value needs cl-defun
+            (when (and (memq (car-safe form) '(defun defmacro)) (listp (nth 2 form))
+                       (seq-some (lambda (a) (not (symbolp a))) (nth 2 form)))
+              (princ (format "%s:%d: Malformed arglist: %S\\n" f (line-number-at-pos) (nth 2 form))))))
+      (error (princ (format "%s:%d: %s\\n" f (line-number-at-pos) (error-message-string e)))))))
+(setq command-line-args-left nil)"""
+
+# Byte-compiling reports what reading cannot (a malformed arglist, a bad special form); only
+# errors fail it, warnings about other files' functions are expected
+COMPILE_ALL = """(require 'bytecomp)
+(setq byte-compile-dest-file-function (lambda (_) (make-temp-file "gate" nil ".elc")))
+(dolist (f command-line-args-left)
+  (with-current-buffer (get-buffer-create "*gate*") (erase-buffer))
+  (byte-compile-file f)
+  (with-current-buffer "*Compile-Log*"
+    (goto-char (point-min))
+    (while (re-search-forward "^.*\\(?:Error\\|Malformed\\).*$" nil t) (princ (format "%s\\n" (match-string 0))))))
+(setq command-line-args-left nil)"""
+
+# What the phone's `emacs -Q' has: Neomoon's Elisp, widgetry and the ELPA packages (clientDeps in
+# container/neomoon-gateway/client.go), picked from the suite Emacs's own load-path.  Only a void-function fails: a missing package or a Doom-only
+# feature is no business of this gate.
+LOAD_ONE = """(progn (let ((lisp (file-name-directory (locate-library "simple"))) (deps nil))
+  (dolist (d (seq-filter (lambda (d) (string-prefix-p lisp (file-name-as-directory d))) load-path))
+    (push d deps))
+  (setq load-path (append (list (pop command-line-args-left) (pop command-line-args-left) (pop command-line-args-left)) (nreverse deps)
+                          (seq-filter (lambda (d) (string-match-p
+                                                   "\\\\`\\\\(?:magit-section\\\\|markdown-mode\\\\|consult\\\\|timeout\\\\|compat\\\\|cond-let\\\\|llama\\\\)-[0-9]"
+                                                   (file-name-nondirectory (directory-file-name d))))
+                                      load-path))))
+(dolist (f command-line-args-left)
+  (condition-case e (load f nil t)
+    (void-function (princ (format "%s: void-function %s at load\\n" f (cadr e))))
+    (error nil)))
+(setq command-line-args-left nil))"""
+
+SKIP = {"__pycache__", ".git", "node_modules", "tools"}
+# Files of container/emacs allowed to name a user or a /home/ path (relative to the root); none today.
+PATH_ALLOW = set()
+
+
+def files(root):
+    for base, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP]
+        for name in names:
+            path = Path(base) / name
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
+def shebang(path):
+    try:
+        with open(path, "rb") as f:
+            line = f.readline(128)
+    except OSError:
+        return ""
+    return line.decode("utf-8", "replace") if line.startswith(b"#!") else ""
+
+
+def kind(path):
+    """sh, py, nu, el or None."""
+    if path.suffix == ".el":
+        return "el"
+    first = shebang(path)
+    if "python" in first:
+        return "py"
+    if path.suffix == ".sh" or "/sh" in first or "bash" in first:
+        return "sh"
+    if path.suffix == ".py" or "python" in first:
+        return "py"
+    if path.suffix == ".nu" or "nu" in first.split("/")[-1].split():
+        return "nu"
+    return None
+
+
+def run(cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.returncode, (p.stderr or p.stdout).strip()
+
+
+# test_gate runs this gate (it would recurse) and test_land lands for a minute
+PY_TESTS_SKIPPED = {"test_gate.py", "test_land.py"}
+
+
+def py_tests(root):
+    """Run each tests/py/test_*.py of ROOT in its own process, in parallel; one `file: failed` line (with the
+    last lines of its output) per failing file."""
+    tests = sorted(p for p in (root / "tests/py").glob("test_*.py") if p.name not in PY_TESTS_SKIPPED)
+
+    def one(path):
+        try:
+            p = subprocess.run([sys.executable, str(path)], cwd=root, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            return f"{path.relative_to(root)}: failed: timed out after 300 s"
+        if p.returncode:
+            tail = " | ".join((p.stderr or p.stdout).strip().splitlines()[-6:])
+            return f"{path.relative_to(root)}: failed: {tail}"
+
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        return [line for line in pool.map(one, tests) if line]
+
+
+DEBRIS = re.compile(r"^(<{7}( |$)|={7}$|>{7}( |$)|(> ){5})")
+
+
+def debris(root):
+    """Merge-conflict markers, or a marker a Markdown formatter turned into nested blockquotes, in tracked text files."""
+    r = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    out = []
+    for name in r.stdout.decode(errors="replace").split("\0") if r.returncode == 0 else []:
+        path = root / name
+        if not name or not path.is_file() or path.is_symlink():
+            continue
+        data = path.read_bytes()
+        if b"\0" in data:
+            continue
+        for n, text in enumerate(data.decode(errors="replace").splitlines(), 1):
+            if DEBRIS.match(text):
+                out.append(f"{name}:{n}: conflict marker or '> > > > >' debris")
+    return out
+
+
+PARITY_PATHS = ("run.nu", "container/roles.json")
+
+
+def parity(root, only):
+    """run.nu against plan.rs (cargo test --test parity) when ONLY holds a file either reads; a failure line
+    when it differs. Uses the cargo target dir of ~/.cargo/config.toml, so it takes seconds when warm. No nix, a failed
+    build or a failing test is a failure, never a pass."""
+    rels = {str(p.relative_to(root)) for p in only}
+    crate = sorted(root.glob("core/*/tests/parity.rs"))  # the daemon crate, found by its parity test
+    if not crate:
+        return []
+    plan = str(crate[0].parents[1].relative_to(root) / "src/plan.rs")
+    if not any(r in PARITY_PATHS or r == plan or r.startswith("roles/") or (r.startswith("lib/") and r.endswith(".nu")) for r in rels):
+        return []
+    if not shutil.which("nix"):
+        return ["plan parity not checked: nix is missing (cargo, gcc and nushell come from it)"]
+    p = subprocess.run(["nix", "shell", "nixpkgs#cargo", "nixpkgs#gcc", "nixpkgs#nushell", "-c",
+                        "cargo", "test", "--test", "parity", "--manifest-path", str(crate[0].parents[1] / "Cargo.toml")],
+                       capture_output=True, text=True, env=dict(os.environ, CARGO_BUILD_JOBS="16"))
+    if p.returncode == 0:
+        return []
+    tail = " | ".join((p.stdout + p.stderr).strip().splitlines()[-12:])
+    return [f"plan parity (cargo test --test parity) failed: {tail}"]
+
+
+def spec(root):
+    """bin/neom-spec check (the Lean models of the session shim and the repair lease: their proofs, axioms, test vectors
+    and their replay through the daemon) when the tree changes spec/, the daemon's session code, its lease or the vectors against main.
+    Seconds when warm. No nix is a failure, never a pass."""
+    tool = root / "bin/neom-spec"
+    if not tool.is_file() or subprocess.run([sys.executable, str(tool), str(root), "due"]).returncode:
+        return []
+    if not shutil.which("nix"):
+        return ["spec not checked: nix is missing (lean4 and cargo come from it)"]
+    p = subprocess.run([sys.executable, str(tool), str(root), "check"], capture_output=True, text=True)
+    lines = p.stdout.strip().splitlines()
+    return lines if lines or p.returncode == 0 else [f"spec: bin/neom-spec check failed: {p.stderr.strip()[-300:]}"]
+
+
+def changed_files(root):
+    """The files this tree changes against main (None when git cannot tell)."""
+    p = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AM", "main"], capture_output=True, text=True)
+    return {root / n for n in p.stdout.split() if (root / n).is_file()} if p.returncode == 0 else None
+
+
+def bad_json(paths):
+    out = []
+    for path in paths:
+        try:
+            json.loads(path.read_text())
+        except (ValueError, OSError) as e:
+            out.append(f"{path.name}: not valid JSON: {e}")
+    return out
+
+
+CLI_DEF = re.compile(r'^\s*(?:export )?def\b[^"\n]*"main ([a-z][a-z -]*)"', re.M)
+CLI_CALL = re.compile(r"\blauncher ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?")
+
+
+def bad_commands(root):
+    """`launcher <group> <verb>` calls (lib/*.nu) naming a verb run.nu does not define for that group."""
+    run = root / "run.nu"
+    if not run.is_file():
+        return []
+    cmds = {tuple(m.split()) for m in CLI_DEF.findall(run.read_text(errors="replace"))}
+    groups = {c[0] for c in cmds if len(c) > 1}
+    bad = []
+    for path in files(root):
+        if path.suffix not in (".nu", ".sh", ".el", ".py") and not kind(path):
+            continue
+        rel = path.relative_to(root)
+        for n, text in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if text.lstrip().startswith(("#", ";")):
+                continue
+            for a, b in CLI_CALL.findall(text):
+                if a in groups and b and (a, b) not in cmds and not any(c[:2] == (a, b) for c in cmds):
+                    bad.append(f"{rel}:{n}: `launcher {a} {b}` is not a subcommand run.nu defines")
+    return bad
+
+
+def rename_ratchet(root):
+    """bin/neomoon-rename-check: the old names' counts may not rise above the baseline."""
+    script = Path(root) / "bin/neomoon-rename-check"
+    if not script.is_file() or not (Path(root) / "tests/neomoon-rename-baseline.json").is_file():
+        return []
+    code, msg = run([sys.executable, script, root])
+    return [line for line in msg.splitlines() if line] if code else []
+
+
+def elisp_size(root):
+    """bin/neomoon-elisp-size: the Elisp line count may not rise above its baseline."""
+    script = Path(root) / "bin/neomoon-elisp-size"
+    if not script.is_file() or not (Path(root) / "tests/neomoon-elisp-baseline.json").is_file():
+        return []
+    code, msg = run([sys.executable, script, root])
+    return [line for line in msg.splitlines() if line] if code else []
+
+
+def timer_ratchet(root):
+    """bin/neomoon-timer-check: the files with a bare timer may not rise above the baseline."""
+    script = Path(root) / "bin/neomoon-timer-check"
+    if not script.is_file() or not (Path(root) / "tests/neomoon-timer-baseline.json").is_file():
+        return []
+    code, msg = run([sys.executable, script, root])
+    return [line for line in msg.splitlines() if line] if code else []
+
+
+def next_check(root, only=None):
+    """bin/neomoon-next-check: the new tree's size caps and rules always; its byte-compile and tests when it changed."""
+    script = Path(root) / "bin/neomoon-next-check"
+    if not script.is_file() or not (Path(root) / "container/emacs-next").is_dir():
+        return []
+    touched = only is None or any(p.relative_to(root).parts[:2] in (("container", "emacs-next"), ("tests", "el-next"), ("bin", "neomoon-next-check"))
+                                  for p in only)
+    env = dict(os.environ)
+    if touched:
+        try:
+            env["NEOMOON_GATE_EMACS"] = suite_emacs(root)
+        except NoEmacs as e:
+            return [f"emacs-next not checked: {e}"]
+    p = subprocess.run([sys.executable, str(script), str(root), *([] if touched else ["static"])], capture_output=True, text=True, env=env)
+    return [line for line in (p.stdout + p.stderr).splitlines() if line] if p.returncode else []
+
+
+def gate(root, fast=False):
+    root = Path(root).resolve()
+    only = changed_files(root) if fast else None  # fast: the changed files only
+    bad = []
+    for need in ("container/entrypoint.sh", "container/start.sh"):
+        if not (root / need).is_file():
+            bad.append(f"{need}: missing")
+    for path in files(root / "container/emacs"):
+        rel = str(path.relative_to(root))
+        if rel in PATH_ALLOW or path.suffix not in (".el", ".nix", ".conf", ".org"):
+            continue
+        for n, text in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if re.search(r"purplg|/home/", text):
+                bad.append(f"{rel}:{n}: a user name or /home/ path (derive paths from neomoon-root, see neomoon-paths.el)")
+    bad += debris(root)
+    bad += bad_commands(root)
+    bad += rename_ratchet(root)
+    bad += elisp_size(root)
+    bad += timer_ratchet(root)
+    bad += next_check(root, only)
+    todo ={"sh": [], "py": [], "nu": [], "el": []}
+    for top in ("container", "bin"):
+        for path in files(root / top):
+            k = kind(path)
+            if k == "el" and top != "container":
+                continue
+            if k and (only is None or path in only):
+                todo[k].append(path)
+    if only is not None:
+        bad += bad_json(sorted(p for p in only if p.suffix == ".json"))
+    for path in todo["sh"]:
+        code, msg = run(["sh", "-n", path])
+        if code:
+            bad.append(f"{path.relative_to(root)}: sh -n: {msg}")
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, path in enumerate(todo["py"]):
+            try:
+                py_compile.compile(str(path), cfile=os.path.join(tmp, f"{i}.pyc"), doraise=True)
+            except py_compile.PyCompileError as e:
+                bad.append(f"{path.relative_to(root)}: {str(e).strip().splitlines()[-1]}")
+    if todo["nu"] and shutil.which("nu"):
+        for path in todo["nu"]:
+            code, msg = run(["nu", "-c", f"nu-check '{path}'"])
+            if code or msg.endswith("false"):
+                bad.append(f"{path.relative_to(root)}: nu-check failed")
+    if only is not None:
+        bad += parity(root, only)
+    bad += spec(root)
+    if not fast:
+        bad += py_tests(root)
+    changed =changed_el(root)
+    golden_due = fast and only is not None and (root / "tests/golden/golden.el").is_file() and any(
+        p.relative_to(root).parts[:2] == ("container", "emacs") for p in only)
+    always = always_ert(root, only) if fast else []
+    if not todo["el"] and not changed and not golden_due and not always and (fast or not (root / "container/emacs/init.el").is_file()):
+        return bad
+    try:
+        emacs = suite_emacs(root)
+    except NoEmacs as e:
+        return bad + [f"Elisp not checked: {e} (NEOMOON_GATE_EMACS=<emacs> names one to use instead)"]
+    src = root / "container/emacs"
+    if todo["el"]:
+        p = subprocess.run([emacs, "--batch", "--eval", READ_ALL, *map(str, todo["el"])], capture_output=True, text=True)
+        if p.returncode or p.stdout.strip():
+            bad.append(f"Elisp does not read: {(p.stdout or p.stderr).strip()}")
+        else:
+            p = subprocess.run([emacs, "--batch", "-L", str(src), "-L", str(src / "widgetry"), "-L", str(src / "apps"),
+                                "--eval", COMPILE_ALL, *map(str, todo["el"])], capture_output=True, text=True)
+            if p.stdout.strip():
+                bad.append(f"Elisp does not compile: {p.stdout.strip()}")
+    if changed:
+        p = subprocess.run([emacs, "-Q", "--batch", "--eval", LOAD_ONE, str(src), str(src / "widgetry"), str(src / "apps"), *map(str, changed)],
+                           capture_output=True, text=True)
+        if p.stdout.strip():
+            bad.append(f"Elisp fails at load: {p.stdout.strip()}")
+    if fast:
+        return bad + ert_suite(root, emacs, always) + warnings(root, emacs, [p for p in changed if p.parent in (src, src / "widgetry", src / "apps")]) + (
+            golden(root, emacs) if golden_due else [])
+    # the startup load and the ERT suite are the slow checks: side by side with the byte-compiles
+    with ThreadPoolExecutor(3) as pool:
+        started = pool.submit(startup, root, emacs)
+        tested = pool.submit(ert_suite, root, emacs)
+        compiled = warnings(root, emacs, [p for p in changed if p.parent in (src, src / "widgetry", src / "apps")])
+        return bad + compiled + started.result() + tested.result()
+
+
+# Neomoon's own start: a fresh `emacs -Q', no -L, loads init.el by absolute path as the Neomacs
+# service's init.el does, so a file required before the directory is on load-path (the ERT runner
+# sets load-path itself and never sees it) fails here; neomoon.el is loaded again after it, since a
+# stubbed package can end init.el early.  A feature that is not one of Neomoon's
+# own files and cannot be found (an ELPA package this Emacs lacks) is stubbed; what the stub leaves
+# void is no failure either.
+STARTUP = """(let* ((src (pop command-line-args-left)) (missing nil)
+       (own (lambda (feat)
+              (let ((n (concat (symbol-name feat) ".el")))
+                (or (file-exists-p (expand-file-name n src))
+                    (file-exists-p (expand-file-name n (expand-file-name "apps" src)))
+                    (file-exists-p (expand-file-name n (expand-file-name "widgetry" src))))))))
+  (advice-add 'require :around
+              (lambda (f feat &rest a)
+                (if (or (featurep feat) (funcall own feat) (locate-library (symbol-name feat)))
+                    (apply f feat a)
+                  (push feat missing) feat)))
+  (dolist (f '("init.el" "neomoon.el" "cockpit.el"))
+    (unless (file-exists-p (expand-file-name f src)) (princ (format "%s is missing\\n" f))))
+  (dolist (f '("init" "neomoon" "cockpit"))
+    (condition-case e (load (expand-file-name f src) nil t)
+      ((void-function void-variable) (unless missing (princ (format "%S\\n" e))))
+      (error (princ (format "%S\\n" e))))))"""
+
+
+def startup(root, emacs):
+    """One line when Neomoon's init.el does not load in a fresh `emacs -Q' without -L flags."""
+    src = root / "container/emacs"
+    if not (src / "init.el").is_file():
+        return []
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(os.environ, HOME=home)
+        try:
+            p = subprocess.run([emacs, "-Q", "--batch", "--eval", STARTUP, str(src)], env=env, capture_output=True,
+                               text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            return ["Elisp startup: init.el did not finish loading in 300 s"]
+    out = p.stdout.strip()
+    if out:
+        return [f"Elisp startup: init.el does not load: {' | '.join(out.splitlines())}"]
+    if p.returncode:
+        return [f"Elisp startup: emacs exited {p.returncode}: {' | '.join(p.stderr.strip().splitlines()[-3:])}"]
+    return []
+
+
+def ert_files(root):
+    """The ERT files to run: all of them with NEOMOON_GATE_ERT=all or when the runner changes, else the test
+    files this tree changes and those that mention a changed container/emacs file or one that requires it,
+    through any number of requires (the suite is a minute or more, too slow for every landing)."""
+    tests = sorted(p for d in ("tests/el", "container/emacs/widgetry/test") for p in (root / d).glob("*-test.el"))
+    p = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AM", "main", "--", "container/emacs", "tests/el"],
+                       capture_output=True, text=True)
+    names = p.stdout.split()
+    if (os.environ.get("NEOMOON_GATE_ERT") or os.environ.get("HOMUN_GATE_ERT")) == "all" or any(n in ("tests/el/run.sh", "tests/el/emacs.nix") for n in names):
+        return tests
+    sources = {q.stem: q for q in (root / "container/emacs").rglob("*.el") if "/test/" not in str(q) and "/doom/" not in str(q)}
+    users = {}
+    for stem, q in sources.items():
+        for dep in re.findall(r"\(require '([\w-]+)", q.read_text(errors="replace")):
+            users.setdefault(dep, set()).add(stem)
+    todo = [Path(n).stem for n in names if n.startswith("container/emacs/") and n.endswith(".el")]
+    feats = set(todo)
+    while todo:
+        for user in users.get(todo.pop(), ()):
+            if user not in feats:
+                feats.add(user)
+                todo.append(user)
+    changed = {root / n for n in names if n.endswith("-test.el")}
+    pat = re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(feats)))) if feats else None
+    return [t for t in tests if t in changed or (pat and (t.stem.removesuffix("-test") in feats or pat.search(t.read_text(errors="replace"))))]
+
+
+# Cheap ERT files the fast gate always runs, changed or not: they check data the phone loads that no
+# Elisp change touches (the glyphs a view draws against the font the phone ships).
+ALWAYS_ERT = ("tests/el/claude-remote-fonts-test.el",)
+
+
+FOCUSED_ERT_MAX = 15
+
+
+def focused_ert(root, only):
+    """The ERT files covering what ONLY changes: for each changed container/emacs/X.el, tests/el/X-test.el and
+    tests/el/X-*-test.el, plus changed test files. More than FOCUSED_ERT_MAX files are skipped (one note in
+    the output of the caller, none here: see always_ert)."""
+    tests = root / "tests/el"
+    wtests = root / "container/emacs/widgetry/test"
+    out = set()
+    for p in only or ():
+        rel = p.relative_to(root)
+        if rel.parts[:2] == ("container", "emacs") and p.suffix == ".el" and p.parent.name in ("emacs", "widgetry", "apps"):
+            out |= {t for d in (tests, wtests) for pat in (f"{p.stem}-test.el", f"{p.stem}-*-test.el") for t in d.glob(pat)}
+        elif p.name.endswith("-test.el") and p.parent in (tests, wtests):
+            out.add(p)
+    return sorted(out)
+
+
+def always_ert(root, only=None):
+    focused = focused_ert(root, only)
+    if len(focused) > FOCUSED_ERT_MAX:
+        print(f"note: {len(focused)} focused ERT files changed, over {FOCUSED_ERT_MAX}: skipped (NEOMOON_GATE_ERT=all runs the suite)", file=sys.stderr)
+        focused = []
+    always = [root / f for f in ALWAYS_ERT if (root / f).is_file()]
+    return always + [f for f in focused if f not in always]
+
+
+def ert_suite(root, emacs, files=None):
+    """The ERT tests of `ert_files' (or FILES): one line naming the failing tests."""
+    if files is not None and len(files) > 1:
+        # a focused set: one Emacs per file, so a test cannot pass on a feature another file loaded (the
+        # fonts test hid a missing (require 'json) of the freeze-watch test that way)
+        with ThreadPoolExecutor() as pool:
+            return [line for out in pool.map(lambda f: ert_suite(root, emacs, [f]), files) for line in out]
+    files = ert_files(root) if files is None else files
+    if not files:
+        return []
+    src = root / "container/emacs"
+    cmd = [emacs, "-Q", "--batch", "-L", str(src), "-L", str(src / "widgetry"), "-L", str(src / "apps"), "-L", str(src / "widgetry/test"),
+           "-L", str(root / "tests/el"), "--eval", "(defvar neomoon-layout-short-height 0)"]
+    for f in files:
+        cmd += ["-l", str(f)]
+    cmd += ["--eval", "(ert-run-tests-batch-and-exit t)"]
+    with tempfile.TemporaryDirectory(prefix="homun-test-home-", dir="/var/tmp") as home:
+        env = dict(os.environ, HOME=home, NEOMOON_REAL_HOME=os.environ.get("HOME", ""), HOMUN_REAL_HOME=os.environ.get("HOME", ""))
+        try:
+            p = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, timeout=900)
+        except subprocess.TimeoutExpired:
+            return ["ERT: timed out after 900 s"]
+    if not p.returncode:
+        return []
+    failed = sorted(set(re.findall(r"^ +FAILED +(\S+)$", p.stdout + p.stderr, re.M)))
+    if failed:
+        return [f"ERT failed ({len(failed)}): {', '.join(failed)}"]
+    return [f"ERT: emacs exited {p.returncode}: {' | '.join((p.stderr or p.stdout).strip().splitlines()[-3:])}"]
+
+
+class NoEmacs(Exception):
+    """There is no Emacs to check the Elisp with; the message says why."""
+
+
+def suite_emacs(root):
+    """The Emacs every Elisp check runs: $NEOMOON_GATE_EMACS when set, else the ERT suite's (tests/el/emacs.nix
+    of ROOT, else of this checkout). Asking nix takes seconds, so its answer is kept for a day per content of that file."""
+    named = os.environ.get("NEOMOON_GATE_EMACS") or os.environ.get("HOMUN_GATE_EMACS")
+    if named:
+        if not shutil.which(named):
+            raise NoEmacs(f"NEOMOON_GATE_EMACS={named} is not an executable")
+        return named
+    nix = next((f for f in (root / "tests/el/emacs.nix", Path(__file__).resolve().parents[1] / "tests/el/emacs.nix") if f.is_file()), None)
+    if not nix:
+        raise NoEmacs("no tests/el/emacs.nix")
+    if not shutil.which("nix"):
+        raise NoEmacs("nix is not installed, so the suite Emacs cannot be built")
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "neomoon/gate-emacs"
+    key = hashlib.sha256(nix.read_bytes()).hexdigest()
+    try:
+        was, emacs = cache.read_text().split()
+        if was == key and time.time() - cache.stat().st_mtime < 86400 and os.access(emacs, os.X_OK):
+            return emacs
+    except (OSError, ValueError):
+        pass
+    p = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "-f", str(nix)], capture_output=True, text=True)
+    if p.returncode:
+        raise NoEmacs(f"the suite Emacs ({nix}) does not build: {' '.join(p.stderr.split())[-300:]}")
+    emacs = p.stdout.strip() + "/bin/emacs"
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_name(f"{cache.name}.{os.getpid()}")
+        tmp.write_text(f"{key} {emacs}\n")
+        tmp.replace(cache)
+    except OSError:
+        pass
+    return emacs
+
+
+def warnings(root, emacs, paths):
+    """One `file:line:col: Warning|Error: ...` line per message of byte-compiling each of PATHS in its own EMACS."""
+    src = root / "container/emacs"
+
+    def one(path):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = subprocess.run([emacs, "-Q", "--batch", "-L", src, "-L", src / "widgetry", "-L", src / "apps", "-L", src / "widgetry/test", "-L", root / "tests/el",
+                                "--eval", f'(setq byte-compile-dest-file-function (lambda (_) "{tmp}/out.elc"))',
+                                "-f", "batch-byte-compile", path.relative_to(root)], cwd=root, capture_output=True, text=True)
+        found = [line for line in p.stderr.splitlines() if re.match(r"\S+:\d+:\d+: (Warning|Error): ", line)]
+        return found or ([f"{path.relative_to(root)}: does not byte-compile: {p.stderr.strip()}"] if p.returncode else [])
+
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        return [line for lines in pool.map(one, paths) for line in lines]
+
+
+def golden(root, emacs):
+    """The golden renders (bin/homun-golden: board, transcript folds, lit chip) of ROOT: its output lines when they differ."""
+    script = next((s for s in (root / "bin/homun-golden", Path(__file__).resolve().parent / "homun-golden") if s.is_file()), None)
+    if not script:
+        return []
+    p = subprocess.run(["sh", str(script), str(root)], capture_output=True, text=True, env=dict(os.environ, NEOMOON_GATE_EMACS=emacs, HOMUN_GATE_EMACS=emacs))
+    lines = (p.stdout + p.stderr).strip().splitlines()
+    return [f"golden render: {line}" for line in lines[:40]] if p.returncode else []
+
+
+def changed_el(root):
+    """The container/emacs/*.el files this tree changes against main (none when git cannot tell)."""
+    p = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AM", "main", "--", "container/emacs"],
+                       capture_output=True, text=True)
+    return [root / n for n in p.stdout.split() if n.endswith(".el") and "/doom/" not in n and (root / n).is_file()]
+
+
+def flaky(log=None):
+    """One line per excused test of the gate's flaky log: count, last time seen (UTC), test."""
+    log = Path(log or os.environ.get("NEOMOON_GATE_LOG") or Path.home() / "claude/.services/gate/flaky.jsonl")
+    seen = {}
+    for line in log.read_text().splitlines() if log.is_file() else []:
+        e = json.loads(line)
+        n, last = seen.get(e["test"], (0, 0))
+        seen[e["test"]] = (n + 1, max(last, e["ts"]))
+    return [f"{n:4d}  {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(last))}  {t}"
+            for t, (n, last) in sorted(seen.items(), key=lambda kv: -kv[1][0])]
+
+
+def main(argv):
+    if argv == ["flaky"]:
+        print("\n".join(flaky()))
+        return 0
+    fast = "fast" in argv
+    argv = [a for a in argv if a != "fast"]
+    if len(argv) > 1 or argv[:1] in (["help"], ["-h"], ["--help"]):
+        print(__doc__)
+        return 0 if argv else 2
+    bad = gate(argv[0] if argv else ".", fast)
+    for line in bad:
+        print(line)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

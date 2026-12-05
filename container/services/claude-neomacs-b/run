@@ -1,0 +1,27 @@
+#!/usr/bin/env sh
+# claude-neomacs-b: Neomacs slot b, the second full Neomoon beside slot a (claude-neomacs). The
+# active slot (`neom editor use a|b`) is the user's; the other is where agents develop and test
+# (container/emacs/neomoon-slot.el). Same binary, packages, drivers and init.el as slot a: its run
+# runs here with NEOMOON_SLOT=b and this directory for state, errors, settings and the socket.
+# Enabled and disabled with slot a (emacs-container.sh).
+set -u
+cd "$(dirname "$0")" || exit
+b=$(pwd)
+a=$(cd ../claude-neomacs && pwd) || exit
+# The client and the drivers of a frame are looked up here (bin/claude-emacs)
+for l in mesa vulkan; do ln -sfn "$a/$l" "$l"; done
+# The first start takes slot a's settings; later each slot keeps its own
+[ -e settings.eld ] || [ ! -e "$a/settings.eld" ] || cp "$a/settings.eld" settings.eld
+set -a
+. "$a/env"
+set +a
+export NEOMOON_SLOT=b NEOMOON_SLOT_DIR="$b"
+# A file `next' here runs the new tree (container/emacs-next, design/neomoon-next) in this slot; remove it
+# and the next start of this slot is the old tree again. Slot a never reads it. NM_ROLES names the roles
+# whose session it follows through their shim sockets (the file may hold it as one line, e.g. a test role)
+if [ -e next ]; then
+	NEOMOON_NEXT=1
+	NM_ROLES=$(head -n1 next)
+	export NEOMOON_NEXT NM_ROLES
+fi
+exec sh "$a/run"

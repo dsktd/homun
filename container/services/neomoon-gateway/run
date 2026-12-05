@@ -1,0 +1,45 @@
+#!/usr/bin/env sh
+# neomoon-gateway: the remote Neomoon's door (design 3.6b, /opt/homun/neomoon-gateway): the event
+# stream, snapshot and typed actions for device keys (`neom open device add <name>`). Runs in
+# the editor's container, the only one that may write the user's words; listens on the Unix socket
+# `sock` here, which the proxy reaches over the shared ~/claude at /neomoon-gateway/ (SOCKET in
+# env), and at /cockpit-gateway/ for phones paired under the old name (claude-services keeps that
+# name as a symlink to this directory). Shipped disabled: the first `device add` enables it. The
+# binary is the image's, or built here from the live source with Nix's Go when the image has none
+# or an older one.
+set -u
+cd "$(dirname "$0")" || exit
+export GATEWAY_DIR=$PWD GATEWAY_BUS=$HOME/claude/.services/bus PATH=/opt/homun/shims:$PATH
+# the fonts the desktop Neomoon draws with (fonts.conf's profile), which the phone installs: the mono
+# face and the symbols fallbacks (Neomoon Symbols: Symbols 2 as glyf outlines, which Android Emacs
+# can draw, unlike the CFF .otf), and Noto Emoji (monochrome glyf outlines, 2 MB: the phone cannot
+# draw Android's colour emoji); not the 10 MB colour emoji
+src=/opt/homun/neomoon-gateway
+f=/nix/var/nix/profiles/emacs/share/fonts
+export NEOMOON_FONTS=$f/truetype/JetBrainsMono-Regular.ttf:$f/truetype/JetBrainsMono-Bold.ttf:$f/truetype/NerdFonts/Symbols/SymbolsNerdFontMono-Regular.ttf:$f/noto/NotoSansSymbols.ttf:${src%/*}/emacs/fonts/NeomoonSymbols.ttf:${src%/*}/emacs/fonts/NotoEmoji.ttf
+export HOMUN_FONTS=$NEOMOON_FONTS
+bin=$(command -v neomoon-gateway)
+# the image's binary only while no live source is newer: /opt/homun is the live code, or the pin's
+if [ -n "$bin" ] && [ -n "$(find "$src" -newer "$bin" -name '*.go' 2>/dev/null)" ]; then
+	bin=
+fi
+if [ -z "$bin" ]; then
+	if [ ! -x bin/neomoon-gateway ] || [ -n "$(find "$src" -newer bin/neomoon-gateway -name '*.go' 2>/dev/null)" ]; then
+		mkdir -p bin && (cd "$src" && CGO_ENABLED=0 GOCACHE=$GATEWAY_DIR/.gocache nix shell nixpkgs#go -c go build -trimpath -ldflags=-s -o "$GATEWAY_DIR/bin/neomoon-gateway" .) || exit
+	fi
+	bin=$PWD/bin/neomoon-gateway
+fi
+# restart on a changed source: the supervisor reruns this script, which rebuilds first
+touch .started
+"$bin" serve &
+pid=$!
+trap 'kill $pid 2>/dev/null' TERM INT
+while kill -0 "$pid" 2>/dev/null; do
+	sleep 15
+	if [ -n "$(find "$src" -newer .started -name '*.go' 2>/dev/null)" ]; then
+		echo "neomoon-gateway: source changed under $src, restarting to rebuild"
+		kill "$pid"
+		break
+	fi
+done
+wait "$pid"

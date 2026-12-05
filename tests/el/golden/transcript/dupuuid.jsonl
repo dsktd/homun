@@ -1,0 +1,14 @@
+{"type": "user", "uuid": "u1", "timestamp": "2026-11-18T03:51:00.000Z", "message": {"role": "user", "content": "Check the disk"}}
+{"type": "assistant", "uuid": "a1", "timestamp": "2026-11-18T03:51:01.000Z", "message": {"id": "m1", "content": [{"type": "text", "text": "Checking the disk."}]}}
+{"type": "assistant", "uuid": "a2", "timestamp": "2026-11-18T03:51:02.000Z", "message": {"id": "m2", "content": [{"type": "tool_use", "id": "toolu_df", "name": "Bash", "input": {"command": "df -h", "description": "Disk use"}}]}}
+{"type": "user", "uuid": "r2", "timestamp": "2026-11-18T03:51:03.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_df", "content": "Filesystem 40G used", "is_error": false}]}, "toolUseResult": {"stdout": "Filesystem 40G used"}}
+{"type": "assistant", "uuid": "a3", "timestamp": "2026-11-18T03:51:04.000Z", "message": {"id": "m3", "content": [{"type": "text", "text": "The disk is fine."}]}}
+{"type": "user", "uuid": "u1", "timestamp": "2026-11-18T03:51:00.000Z", "message": {"role": "user", "content": "Check the disk"}}
+{"type": "assistant", "uuid": "a1", "timestamp": "2026-11-18T03:51:01.000Z", "message": {"id": "m1", "content": [{"type": "text", "text": "Checking the disk."}]}}
+{"type": "assistant", "uuid": "a2", "timestamp": "2026-11-18T03:51:02.000Z", "message": {"id": "m2", "content": [{"type": "tool_use", "id": "toolu_df", "name": "Bash", "input": {"command": "df -h", "description": "Disk use"}}]}}
+{"type": "user", "uuid": "r2", "timestamp": "2026-11-18T03:51:03.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_df", "content": "Filesystem 40G used", "is_error": false}]}, "toolUseResult": {"stdout": "Filesystem 40G used"}}
+{"type": "assistant", "uuid": "a3", "timestamp": "2026-11-18T03:51:04.000Z", "message": {"id": "m3", "content": [{"type": "text", "text": "The disk is fine."}]}}
+{"type": "user", "uuid": "u2", "timestamp": "2026-11-18T04:00:10.000Z", "message": {"role": "user", "content": "And the memory?"}}
+{"type": "assistant", "uuid": "a4", "timestamp": "2026-11-18T04:00:11.000Z", "message": {"id": "m4", "content": [{"type": "tool_use", "id": "toolu_free", "name": "Bash", "input": {"command": "free -m", "description": "Memory use"}}]}}
+{"type": "user", "uuid": "r4", "timestamp": "2026-11-18T04:00:12.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_free", "content": "Mem: 16000", "is_error": false}]}, "toolUseResult": {"stdout": "Mem: 16000"}}
+{"type": "assistant", "uuid": "a5", "timestamp": "2026-11-18T04:00:13.000Z", "message": {"id": "m5", "content": [{"type": "text", "text": "Memory is fine too."}]}}

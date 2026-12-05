@@ -1,0 +1,47 @@
+#!/usr/bin/env nu
+# Auto-follow: move the pin to the published Neomoon main once the dotfiles build for it has passed.
+# Run by the user timer neom-follow.timer, which the host's Nix module (nix/auto-follow.nix, in homeManagerModules.default)
+# generates: hourly and shortly after start. Without the module there is no marker
+# (~/.config/neomoon/autofollow, {"dotfiles": "owner/repo", "branch": "..."}) and this refuses.
+#
+# The published main counts as ready when the dotfiles branch's head pins exactly that commit
+# (flake.lock, input homun) and a workflow run of that head has concluded success. Then the record
+# ~/.local/state/neomoon/follow.json is written ({rev, url, base}); lib/pin.nu reads it in place of
+# the switch's pin and bin/homun-host applies it through the usual pin path (held while the
+# checkout has local work, not under a running update, an alarm if it fails). No dotfiles switch.
+# Needs gh (public repositories need no login), git and nu on PATH; the Nix unit sets them.
+
+use ../lib/pin.nu
+
+def say [text: string] { print $"follow: ($text)" }
+
+def gh-json [path: string, --raw]: nothing -> any {
+    let args = if $raw { [-H "Accept: application/vnd.github.raw" $path] } else { [$path] }
+    let r = ^gh api ...$args | complete
+    if $r.exit_code != 0 { error make {msg: $"gh api ($args | last) failed: ($r.stderr | str trim)"} }
+    $r.stdout | from json
+}
+
+def main [] {
+    let marker = try { open --raw (pin autofollow-file) | from json } catch { say "auto-follow is off (no marker: programs.neomoon.autoFollow.enable)"; exit 1 }
+    let base = pin read-base
+    if $base == null { say "no pin: nothing to follow"; return }
+    let ls = ^git ls-remote $base.url refs/heads/main | complete
+    let published = $ls.stdout | split row "\t" | first | str trim
+    if $ls.exit_code != 0 or not ($published =~ '^[0-9a-f]{40}$') { say $"cannot read main of ($base.url)"; exit 1 }
+    if $published == (pin read).rev { say $"already at ($published | str substring 0..11)"; return }
+
+    let d = $marker.dotfiles
+    let sha = (gh-json $"repos/($d)/commits/($marker.branch)").sha
+    let lock = (gh-json --raw $"repos/($d)/contents/flake.lock?ref=($sha)")
+    let pinned = $lock.nodes.homun.locked.rev
+    if $pinned != $published { say $"waiting: the dotfiles pin ($pinned | str substring 0..11), main is ($published | str substring 0..11)"; return }
+    let runs = (gh-json $"repos/($d)/actions/runs?head_sha=($sha)").workflow_runs
+    if not ($runs | any {|r| $r.conclusion == success }) { say $"waiting: no passed dotfiles run for ($sha | str substring 0..11) yet"; return }
+
+    mkdir (pin follow-file | path dirname)
+    let tmp = $"(pin follow-file).tmp"
+    {rev: $published, url: $base.url, base: $base.rev} | to json --raw | save -f $tmp
+    mv -f $tmp (pin follow-file)
+    say $"pin moved to ($published | str substring 0..11); the host service applies it"
+}

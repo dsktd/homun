@@ -1,0 +1,5 @@
+{
+  "files": 9,
+  "calls": 18,
+  "reason": "bare timers move behind neomoon-sched one subsystem at a time; the count may only go down (bin/neomoon-timer-check update lowers it)"
+}

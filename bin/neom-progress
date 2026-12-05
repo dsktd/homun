@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""neom-progress: report a long job to the board, through the task door (container/neomoon-task).
+
+  neom-progress run TITLE [--total N] -- CMD...   run CMD as a job on the board: its progress comes
+                                                  from the buildlog when CMD is a wrapped cargo or
+                                                  nix build; ends done or failed with CMD's status
+  neom-progress start TITLE [TOTAL]               print a job id (nothing runs; use step and done)
+  neom-progress step ID DONE [TOTAL] [NOTE...]    progress: DONE of TOTAL, a note
+  neom-progress done ID [MESSAGE...]              end the job as done (`fail` ends it as failed)
+
+The job is a `heavy` task, id `heavy-x-<name>-<epoch>-<pid>`, nested on the board under the agent
+that ran it (its CLAUDE_AGENT_ID, when set). `run` is stoppable from the board (x, SIGTERM); the
+others are not, since no process is theirs. Never fails the caller: a missing door only loses the
+report.
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DOOR = Path(__file__).resolve().parent.parent / "container" / "neomoon-task"
+
+
+def door(*args):
+    try:
+        subprocess.run([sys.executable, str(DOOR), *args], capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def new_id(title):
+    slug = re.sub(r"[^a-z0-9._-]+", "-", title.lower()).strip("-")[:24] or "job"
+    return f"heavy-x-{slug}-{int(time.time())}-{os.getpid()}"
+
+
+def start(tid, title, pid=None, total=None):
+    resume = json.dumps({"kind": "heavy", "cwd": os.getcwd(), "agent": os.environ.get("CLAUDE_AGENT_ID", "")}, separators=(",", ":"))
+    door("start", tid, "heavy", title, *(["pid", str(pid)] if pid else []), "resume", resume)
+    if total:
+        door("update", tid, "progress", json.dumps({"done": 0, "total": total}, separators=(",", ":")))
+
+
+def step(tid, done, total=None, note=""):
+    fields = ["progress", json.dumps({"done": done, **({"total": total} if total else {})}, separators=(",", ":"))]
+    door("update", tid, *fields, *(["note", note] if note else []))
+
+
+def end(tid, state, message):
+    door("end", tid, state, json.dumps({"message": message}, separators=(",", ":")))
+
+
+def run(title, total, cmd):
+    tid = new_id(title)
+    child = subprocess.Popen(cmd)
+    start(tid, title, child.pid, total)
+    status = 1
+    try:
+        status = child.wait()
+    except KeyboardInterrupt:
+        child.send_signal(signal.SIGINT)
+        status = child.wait()
+    end(tid, "done" if status == 0 else "failed", "ok" if status == 0 else f"exit {status}")
+    return status
+
+
+def main(argv):
+    verb, rest = (argv[0] if argv else "help"), argv[1:]
+    if verb == "run" and "--" in rest and rest[0] != "--":
+        i = rest.index("--")
+        head, cmd = rest[:i], rest[i + 1 :]
+        total = int(head[head.index("--total") + 1]) if "--total" in head else None
+        title = " ".join(a for n, a in enumerate(head) if a != "--total" and (n == 0 or head[n - 1] != "--total"))
+        return run(title, total, cmd) if cmd else 2
+    if verb == "start" and rest:
+        tid = new_id(rest[0])
+        start(tid, rest[0], total=int(rest[1]) if len(rest) > 1 else None)
+        print(tid)
+        return 0
+    if verb == "step" and len(rest) >= 2:
+        step(rest[0], int(rest[1]), int(rest[2]) if len(rest) > 2 and rest[2].isdigit() else None,
+             " ".join(rest[3:] if len(rest) > 2 and rest[2].isdigit() else rest[2:]))
+        return 0
+    if verb in ("done", "fail") and rest:
+        end(rest[0], "done" if verb == "done" else "failed", " ".join(rest[1:]) or verb)
+        return 0
+    sys.stderr.write(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

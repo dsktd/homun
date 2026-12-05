@@ -1,0 +1,4 @@
+unknown:  → …   Send 
+listening:  → 🐙 Tally   Send 
+offline:  → Tally (offline)   Send 
+nobody:  → nobody listening   Send 

@@ -1,0 +1,6 @@
+state=nil unseen=0 following=t pill="↓ end"
+state=nil unseen=2 following=t pill="↓ 2 new · end"
+state=(t . 10) unseen=0 following=t pill="↓ end"
+state=(t . 10) unseen=2 following=t pill="↓ 2 new · end"
+state=(nil . 10) unseen=0 following=nil pill="↓ end"
+state=(nil . 10) unseen=2 following=nil pill="↓ 2 new · end"

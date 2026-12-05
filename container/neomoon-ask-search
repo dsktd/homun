@@ -1,0 +1,16 @@
+#!/bin/sh
+# neomoon-ask-search <text>: read-only search of the Manager's past chat for neomoon-ask (a side
+# question asks it through one allowed Bash command; container/services/ask). Fixed-string match
+# over the session files of ~/claude, the text of user and assistant turns only; at most 20 hits
+# of 400 characters.
+set -u
+[ $# -eq 1 ] && [ -n "$1" ] || { echo "usage: neomoon-ask-search <text>" >&2; exit 2; }
+dir=${NEOMOON_ASK_PROJECTS:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf %s "$HOME/claude" | tr / -)}
+rg --no-config --no-messages -F -i -g '*.jsonl' --with-filename --max-count 5 -e "$1" -- "$dir" 2>/dev/null | head -n 200 |
+	while IFS= read -r row; do
+		file=${row%%:*}
+		printf '%s\n' "${row#*:}" | jq -r --arg s "$(basename "$file" .jsonl)" '
+		select(.type == "user" or .type == "assistant") | select(.isSidechain != true) |
+		(.message.content | if type == "string" then . else map(select(.type == "text") | .text) | join(" ") end) as $t |
+		select(($t | length) > 0) | "\($s[0:8]) \(.timestamp // "") \(.type): \($t[0:400] | gsub("\n"; " "))"' 2>/dev/null
+	done | head -n 20

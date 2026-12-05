@@ -1,0 +1,151 @@
+#!/usr/bin/env nu
+# neom-review: the review inbox. One entry per finished result (research, prototype, design, feature,
+# fix, review) that the user should read, kept as JSON lines in ~/claude/.services/reviews/reviews.jsonl
+# (REVIEWS_FILE overrides it). The manager and agents write it here; the Neomoon page and the phone read it.
+# Behind `neom review`.
+#
+#   neom-review add --kind K --title T --summary S [--project P] [--link P]... [--image P]...
+#                   [--decision 'id|question|opt1,opt2|recommended']...
+#   neom-review list [--status unread|read|done] [--json]
+#   neom-review set ID read|done|unread
+#   neom-review decide ID DECISION OPTION
+#
+# An entry: {id, date, kind, title, summary, links[], images[], decisions[{id, question, options[],
+# recommended, chosen}], status, project}. The summary has at most 3 lines. `add` also pushes one short
+# note to the user (the push tool) unless REVIEWS_NO_PUSH is set. Every write is a temp file and a rename.
+
+const SELF = path self | path expand
+const ROOT = $SELF | path dirname | path dirname
+use ($ROOT | path join lib store.nu)
+
+const KINDS = [research prototype design feature fix review]
+const STATUSES = [unread read done]
+const FLAGS = [--kind --title --summary --project --link --image --decision]
+
+def file []: nothing -> path {
+    $env.REVIEWS_FILE? | default ($env.HOME | path join claude .services reviews reviews.jsonl)
+}
+
+def fail [msg: string] { error make --unspanned {msg: $msg} }
+
+export def read-all []: nothing -> list<record> {
+    let f = file
+    if ($f | path exists) { open --raw $f | lines | where {|l| $l | str trim | is-not-empty } | each { from json } } else { [] }
+}
+
+def write-all [entries: list]: nothing -> nothing {
+    $entries | each { to json --raw } | str join "\n" | $in ++ "\n" | store (file)
+}
+
+# The words of a flag list as a record: single flags a string, link, image and decision a list
+export def parse-flags [rest: list<string>]: nothing -> record {
+    mut out = {link: [] image: [] decision: []}
+    mut i = 0
+    while $i < ($rest | length) {
+        let flag = $rest | get $i
+        if $flag not-in $FLAGS { fail $"unknown argument ($flag)" }
+        if ($i + 1) >= ($rest | length) { fail $"($flag) needs a value" }
+        let key = $flag | str replace '--' ''
+        let value = $rest | get ($i + 1)
+        if $key in [link image decision] {
+            $out = ($out | update $key (($out | get $key) | append $value))
+        } else {
+            $out = ($out | upsert $key $value)
+        }
+        $i += 2
+    }
+    $out
+}
+
+export def parse-decision [spec: string]: nothing -> record {
+    let parts = $spec | split row '|'
+    if ($parts | length) != 4 { fail $"decision '($spec)': want id|question|opt1,opt2|recommended" }
+    let options = $parts.2 | split row ',' | each { str trim } | where {|o| $o | is-not-empty }
+    if ($parts.0 | str trim | is-empty) or ($options | length) < 2 { fail $"decision '($spec)': needs an id and at least two options" }
+    let rec = $parts.3 | str trim
+    if $rec not-in $options { fail $"decision '($spec)': recommended '($rec)' is not one of the options" }
+    {id: ($parts.0 | str trim) question: ($parts.1 | str trim) options: $options recommended: $rec chosen: null}
+}
+
+# Build a new entry from parsed flags; pure but for the clock and the id
+export def make-entry [flags: record, existing: list]: nothing -> record {
+    for k in [kind title summary] { if ($flags | get -o $k | default "" | is-empty) { fail $"--($k) is required" } }
+    if $flags.kind not-in $KINDS { fail $"--kind is one of ($KINDS | str join ', ')" }
+    if ($flags.summary | lines | length) > 3 { fail "--summary is at most 3 lines" }
+    let decisions = $flags.decision | each {|d| parse-decision $d }
+    let ids = $decisions | get id
+    if ($ids | uniq | length) != ($ids | length) { fail "decision ids must be unique" }
+    let now = date now
+    let stamp = $now | format date '%Y%m%d-%H%M%S'
+    mut id = $"r($stamp)"
+    mut n = 2
+    while $id in ($existing | get -o id) { $id = $"r($stamp)-($n)"; $n += 1 }
+    {
+        id: $id
+        date: ($now | format date '%Y-%m-%dT%H:%M:%S%z')
+        kind: $flags.kind
+        title: $flags.title
+        summary: $flags.summary
+        links: $flags.link
+        images: $flags.image
+        decisions: $decisions
+        status: unread
+        project: ($flags.project? | default "")
+    }
+}
+
+export def sort-entries [entries: list]: nothing -> list {
+    $entries | sort-by --reverse date | sort-by {|e| if $e.status == unread { 0 } else { 1 } }
+}
+
+def pick [entries: list, id: string]: nothing -> record {
+    let hit = $entries | where id == $id
+    if ($hit | is-empty) { fail $"no review entry ($id)" }
+    $hit | first
+}
+
+# Add an entry (see the header for the flags)
+def --wrapped "main add" [...rest: string] {
+    let entries = read-all
+    let entry = make-entry (parse-flags $rest) $entries
+    write-all ($entries | append $entry)
+    if ($env.REVIEWS_NO_PUSH? | is-empty) and (which homun-push | is-not-empty) {
+        try { ^homun-push $"Review: ($entry.title)" | ignore }
+    }
+    print $entry.id
+}
+
+# List entries, unread first then newest first
+def "main list" [--status: string, --json] {
+    if ($status != null) and ($status not-in $STATUSES) { fail $"--status is one of ($STATUSES | str join ', ')" }
+    let all = sort-entries (read-all)
+    let shown = if $status == null { $all } else { $all | where status == $status }
+    if $json { $shown | to json --raw } else {
+        $shown | each {|e| $"($e.id)  ($e.status | fill -w 6)  ($e.kind | fill -w 9)  ($e.title)" } | str join "\n"
+    }
+}
+
+# Set an entry's status: read, done or unread
+def "main set" [id: string, status: string] {
+    if $status not-in $STATUSES { fail $"status is one of ($STATUSES | str join ', ')" }
+    let entries = read-all
+    pick $entries $id | ignore
+    write-all ($entries | each {|e| if $e.id == $id { $e | update status $status } else { $e } })
+}
+
+# Record the user's choice of OPTION for DECISION of an entry; an unread entry becomes read
+def "main decide" [id: string, decision: string, option: string] {
+    let entries = read-all
+    let entry = pick $entries $id
+    let d = $entry.decisions | where id == $decision
+    if ($d | is-empty) { fail $"entry ($id) has no decision ($decision)" }
+    if $option not-in ($d | first).options { fail $"option '($option)' is not one of ($d | first | get options | str join ', ')" }
+    write-all ($entries | each {|e|
+        if $e.id == $id {
+            $e | update decisions ($e.decisions | each {|x| if $x.id == $decision { $x | update chosen $option } else { $x } })
+               | update status (if $e.status == unread { "read" } else { $e.status })
+        } else { $e }
+    })
+}
+
+def main [] { print (help main) }

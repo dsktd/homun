@@ -1,0 +1,252 @@
+#!/usr/bin/env nu
+# homun-trains: The restart schedule ("trains") the Manager keeps, shown on the Work page (~/claude/.services/manager/trains.json).
+#   homun-trains item <train> <text> kind <k> state <s> [must|optional]   add an item, or change the one with this text
+#   homun-trains move <text> to <train>                                   move an item to another train
+#   homun-trains state <train> open|closed|released|planned
+#   homun-trains plan <task-id> must|optional [order <n>] [notes <text>]  the plan fields of a task's item
+#   homun-trains show [tasks|json]        the schedule; items from the task records (tasks) or trains.json
+#   homun-trains diff                     the two views side by side: items only in one, states that differ
+#   homun-trains migrate [apply]          trains.json to the plan-only form keyed by task id; unmatched items reported
+#   homun-trains help
+# <train> is an id (R2); <text> is the item's text, or a part of it that names one item.
+# The source of item states is NEOMOON_TRAINS_SOURCE (tasks|json, default json): with tasks, a
+# train's items are the task records tagged train=<id> (`neomoon-task set <id> train <t>`), their
+# state and meter from the record; trains.json keeps only the plan fields, under `plan.<task id>`.
+
+const ROOT = path self | path expand | path dirname | path dirname
+use ($ROOT | path join lib store.nu)
+
+const TRAIN_STATES = [open closed released planned]
+# Old names of the states, still accepted and migrated on read
+const OLD_STATES = {boarding: open, leaving: closed, done: released}
+
+def plain-state [s: string] { $OLD_STATES | get -o $s | default $s }
+const ITEM_STATES = [queued working landed]
+
+def trains-file [] { $env.HOME | path join claude .services manager trains.json }
+
+def now-stamp [] { date now | format date "%Y-%m-%dT%H:%M:%S%:z" }
+
+# Write the schedule; the trains at the indexes `touched` get a fresh `updated` stamp
+def write-trains [data: record, touched: list<int>] {
+    let data = $data | update trains {|d|
+        $d.trains | enumerate | each {|t| if $t.index in $touched { $t.item | upsert updated (now-stamp) } else { $t.item } }
+    }
+    $data | upsert updated (now-stamp) | to json -i 2 | store (trains-file)
+}
+
+def load [] {
+    if not (trains-file | path exists) { error make {msg: $"no (trains-file)"} }
+    let data = open (trains-file)
+    $data | update trains {|d| $d.trains | each {|t| $t | update state (plain-state $t.state) | upsert items ($t.items? | default []) } }
+}
+
+def records-dir [] {
+    $env.NEOMOON_TASKS_DIR? | default ($env.HOME | path join claude .services tasks records)
+}
+
+# Every task record, read from the files (the daemon is their only writer)
+def records [] {
+    let dir = records-dir
+    if not ($dir | path exists) { return [] }
+    glob ($dir | path join "*.json") | each {|f| try { open $f } catch { null } } | compact
+}
+
+# A task's state as an item state
+const TASK_STATES = {queued: queued, running: working, done: landed, failed: failed, lost: lost}
+
+# The schedule with each train's items built from the task records tagged with it, sorted by
+# plan order; the plan fields come from trains.json's `plan`, else the record's own `plan`
+def tasks-view [data: record] {
+    let plan = $data.plan? | default {}
+    let recs = records
+    $data | update trains {|d| $d.trains | each {|t|
+        let items = $recs | where {|r| ($r.train? | default "") == $t.id } | each {|r|
+            let p = $plan | get -o $r.id | default ($r.plan? | default {})
+            {
+                id: $r.id, t: ($r.title? | default $r.id), kind: $r.kind,
+                state: ($TASK_STATES | get -o $r.state | default $r.state),
+                must: ($p.must? | default false), order: ($p.order? | default 1000000),
+                notes: ($p.notes? | default ""), progress: ($r.progress? | default null)
+            }
+        } | sort-by order id
+        $t | update items $items
+    } }
+}
+
+def items-source [] {
+    let s = $env.NEOMOON_TRAINS_SOURCE? | default json
+    if $s not-in [tasks json] { error make {msg: "NEOMOON_TRAINS_SOURCE: tasks|json"} }
+    $s
+}
+
+def view [data: record, src: string] { if $src == "tasks" { tasks-view $data } else { $data } }
+
+def norm [s: string] { $s | str lowercase | str trim }
+
+# The id of the one record an old item names: its text holds the id, or is the record's title
+def match-item [item: record, recs: list<any>] {
+    let by_id = $recs | where {|r| $item.t | str contains $r.id }
+    let hits = if ($by_id | is-empty) { $recs | where {|r| (norm ($r.title? | default "")) == (norm $item.t) } } else { $by_id }
+    if ($hits | length) == 1 { $hits.0.id } else { null }
+}
+
+def usage [] {
+    "homun-trains item <train> <text> kind <k> state <s> [must|optional]
+homun-trains move <text> to <train>
+homun-trains state <train> open|closed|released|planned
+homun-trains plan <task-id> must|optional [order <n>] [notes <text>]
+homun-trains show [tasks|json]
+homun-trains diff
+homun-trains migrate [apply]"
+}
+
+def train-index [data: record, id: string] {
+    let at = $data.trains | enumerate | where {|r| $r.item.id == $id } | get index.0?
+    if $at == null { error make {msg: $"no train ($id)"} }
+    $at
+}
+
+# The one item whose text is, or contains, `text`: {train, item} as indexes
+def find-item [data: record, text: string] {
+    let all = $data.trains | enumerate | each {|t|
+        $t.item.items | enumerate | each {|i| {train: $t.index, item: $i.index, t: $i.item.t} }
+    } | flatten
+    let exact = $all | where t == $text
+    let hits = if ($exact | is-empty) { $all | where {|r| $r.t | str contains --ignore-case $text } } else { $exact }
+    if ($hits | is-empty) { error make {msg: $"no item matches '($text)'"} }
+    if ($hits | length) > 1 { error make {msg: $"'($text)' matches ($hits | length) items"} }
+    $hits | first
+}
+
+def main [...words: string] {
+    match ($words | get 0? | default "help") {
+        "item" => {
+            let id = $words | get 1? | default ""
+            let text = $words | get 2? | default ""
+            let rest = $words | skip 3
+            if $text == "" or ($rest | get 0?) != "kind" or ($rest | get 2?) != "state" {
+                error make {msg: "homun-trains item <train> <text> kind <k> state <s> [must|optional]"}
+            }
+            let kind = $rest | get 1
+            let state = $rest | get 3? | default ""
+            let flag = $rest | get 4?
+            if $state not-in $ITEM_STATES { error make {msg: $"item state: ($ITEM_STATES | str join '|')"} }
+            if $flag not-in [null must optional] { error make {msg: "last word: must|optional"} }
+            let data = load
+            let at = train-index $data $id
+            let items = $data.trains | get $at | get items
+            let old = $items | enumerate | where {|r| $r.item.t == $text } | get index.0?
+            let must = if $flag != null { $flag == "must" } else if $old != null { $items | get $old | get must } else { false }
+            let item = {t: $text, kind: $kind, state: $state, must: $must}
+            let items = if $old == null { $items | append $item } else { $items | update $old $item }
+            write-trains ($data | update trains {|d| $d.trains | update $at {|t| $t | update items $items } }) [$at]
+        }
+        "move" => {
+            if ($words | get 2?) != "to" or ($words | length) != 4 { error make {msg: "homun-trains move <text> to <train>"} }
+            let data = load
+            let to = train-index $data ($words | get 3)
+            let at = find-item $data ($words | get 1)
+            let item = $data.trains | get $at.train | get items | get $at.item
+            if $at.train != $to {
+                write-trains ($data | update trains {|d|
+                    $d.trains | enumerate | each {|t|
+                        if $t.index == $at.train { $t.item | update items ($t.item.items | drop nth $at.item) } else if $t.index == $to { $t.item | update items ($t.item.items | append $item) } else { $t.item }
+                    }
+                }) [$at.train $to]
+            }
+        }
+        "state" => {
+            let state = plain-state ($words | get 2? | default "")
+            if $state not-in $TRAIN_STATES { error make {msg: $"train state: ($TRAIN_STATES | str join '|')"} }
+            let data = load
+            let at = train-index $data ($words | get 1? | default "")
+            write-trains ($data | update trains {|d| $d.trains | update $at {|t| $t | update state $state } }) [$at]
+        }
+        "plan" => {
+            let id = $words | get 1? | default ""
+            let flag = $words | get 2? | default ""
+            if $id == "" or $flag not-in [must optional] {
+                error make {msg: "homun-trains plan <task-id> must|optional [order <n>] [notes <text>]"}
+            }
+            let rest = $words | skip 3
+            if ($rest | length) mod 2 != 0 { error make {msg: "order <n> / notes <text> come in pairs"} }
+            let data = load
+            mut p = $data.plan? | default {} | get -o $id | default {} | upsert must ($flag == "must")
+            for pair in ($rest | chunks 2) {
+                match $pair.0 {
+                    "order" => { $p = $p | upsert order ($pair.1 | into int) }
+                    "notes" => { $p = $p | upsert notes $pair.1 }
+                    _ => { error make {msg: $"unknown plan field ($pair.0)"} }
+                }
+            }
+            let p = $p
+            write-trains ($data | upsert plan (($data.plan? | default {}) | upsert $id $p)) []
+        }
+        "diff" => {
+            let data = load
+            let recs = records
+            let tasks = tasks-view $data
+            mut same = true
+            for t in $data.trains {
+                let new = $tasks.trains | where id == $t.id | get 0.items
+                let old = $t.items | each {|i| $i | insert id (match-item $i $recs) }
+                let lines = (
+                    ($old | where id == null | each {|i| $"  json only: [($i.state)] ($i.t)" })
+                    ++ ($old | where id != null | each {|i|
+                        let n = $new | where id == $i.id
+                        if ($n | is-empty) { $"  json only: [($i.state)] ($i.t) \(task ($i.id) is not tagged ($t.id)\)" } else if $n.0.state != $i.state { $"  state: ($i.id) json ($i.state), tasks ($n.0.state)" }
+                    } | compact)
+                    ++ ($new | where {|n| $n.id not-in ($old | get id) } | each {|n| $"  tasks only: [($n.state)] ($n.id) ($n.t)" })
+                )
+                if ($lines | is-not-empty) {
+                    $same = false
+                    print $t.id
+                    $lines | each {|l| print $l } | ignore
+                }
+            }
+            if $same { print "the same" }
+        }
+        "migrate" => {
+            let apply = ($words | get 1? | default "") == "apply"
+            let data = load
+            let recs = records
+            mut plan = $data.plan? | default {}
+            mut unmatched = []
+            for t in $data.trains {
+                for i in ($t.items | enumerate) {
+                    let id = match-item $i.item $recs
+                    if $id == null {
+                        $unmatched = $unmatched | append {train: $t.id, t: $i.item.t, kind: $i.item.kind, state: $i.item.state, must: $i.item.must}
+                    } else {
+                        $plan = $plan | upsert $id {must: $i.item.must, order: $i.index}
+                        if $apply { ^python3 ($ROOT | path join container neomoon-task) set $id train $t.id | ignore }
+                    }
+                }
+            }
+            let plan = $plan
+            let unmatched = $unmatched
+            print $"($plan | columns | length) items matched, ($unmatched | length) not:"
+            $unmatched | each {|u| print $"  ($u.train) [($u.state)] ($u.t)" } | ignore
+            if $apply {
+                let file = trains-file
+                cp $file $"($file).pre-tasks"
+                let out = $data | update trains {|d| $d.trains | each {|t| $t | reject items } }
+                    | upsert plan $plan | upsert unmatched (($data.unmatched? | default []) ++ $unmatched)
+                write-trains $out []
+                print $"written; the old file is ($file).pre-tasks"
+            } else { print "dry run: `migrate apply` writes it" }
+        }
+        "show" => {
+            let src = $words | get 1? | default (items-source)
+            for t in (view (load) $src).trains {
+                let must = $t.items | where must
+                print $"($t.id) ($t.name) · ($t.state) · ($t.eta) · ($must | where state == landed | length)/($must | length) must"
+                for i in $t.items {
+                    print $"  (if $i.must { '*' } else { ' ' }) [($i.kind)] [($i.state)] ($i.t)"
+                }
+            }
+        }
+        _ => { print (usage) }
+    }
+}

@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# haiku: one short Claude Haiku call for Neomoon (serve.py: a Unix socket `sock` here, HTTP,
+# POST / only). Runs in the manager's container, the one with a Claude Code sign-in, and asks
+# through `claude -p`; Neomoon's container and the Neomoon gateway reach the socket over the
+# shared ~/claude and never see a credential.
+set -u
+cd "$(dirname "$0")" || exit
+command -v python3 >/dev/null || flock /tmp/claude-nix-profile.lock nix profile install --profile /nix/var/nix/profiles/default nixpkgs#python3 || exit
+exec python3 -I ./serve.py

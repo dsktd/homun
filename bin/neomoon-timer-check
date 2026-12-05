@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Ratchet for bare timers: the files that call run-with-timer or run-with-idle-timer may only go down.
+
+neomoon-timer-check [<dir>]            fail when the count is above tests/neomoon-timer-baseline.json
+neomoon-timer-check [<dir>] update     lower the baseline to the count now (refuses a rise)
+neomoon-timer-check [<dir>] files      print the files and their calls
+
+Counted: the tracked .el files under container/emacs/ (tests and neomoon-sched.el left out) with a
+call of either function.  Every timer goes through neomoon-sched.el (defer, after-idle, every,
+chunked), which refuses to run while the user types, scrolls or touches.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+BASELINE = "tests/neomoon-timer-baseline.json"
+CALL = re.compile(r"\(run-with-(?:idle-)?timer\b")
+EXEMPT = {"container/emacs/neomoon-sched.el", "container/emacs/neomoon-compat.el"}
+
+
+def counts(root):
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "container/emacs"],
+                         capture_output=True, check=True).stdout
+    found = {}
+    for rel in out.decode().split("\0"):
+        if not rel.endswith(".el") or rel in EXEMPT or rel.endswith("-obsolete.el") or "/test/" in rel:
+            continue
+        path = Path(root) / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        n = sum(1 for line in path.read_text(errors="replace").splitlines()
+                if CALL.search(line) and not line.lstrip().startswith(";"))
+        if n:
+            found[rel] = n
+    return found
+
+
+def main(argv):
+    root = argv[0] if argv and argv[0] not in ("update", "files") else "."
+    found = counts(root)
+    if "files" in argv:
+        for rel, n in sorted(found.items()):
+            print(f"{n:3} {rel}")
+        print(f"{len(found):3} files")
+        return 0
+    path = Path(root) / BASELINE
+    try:
+        base = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        print(f"{BASELINE}: {e}")
+        return 1
+    if "update" in argv:
+        if len(found) > base["files"]:
+            print(f"{len(found)} files, above the baseline {base['files']}")
+            return 1
+        base["files"] = len(found)
+        base["calls"] = sum(found.values())
+        path.write_text(json.dumps(base, indent=2) + "\n")
+        return 0
+    if len(found) > base["files"]:
+        new = sorted(found)
+        print(f"{len(found)} Elisp files call run-with-timer or run-with-idle-timer, above the baseline "
+              f"{base['files']}: use neomoon-sched (defer, after-idle, every, chunked) instead "
+              f"({', '.join(new)})")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

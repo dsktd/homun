@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""The load order of the remote client's bundle (design/neomoon-next/PLAN.md, "Update that cannot half-load").
+
+neomoon-next-bundle [<dir>]          write container/emacs-next/phone/bundle.order
+neomoon-next-bundle [<dir>] check    exit 1 when that file is not what would be written
+
+The bundle is every .el of container/emacs-next/ and its phone/ (init.el is the desktop slot's and
+left out). The order is nm-reload-order's, the dependency sort of the desktop's live reload: a file
+comes after the files it requires. The gateway serves the files in this order and a device loads
+the whole set in it (container/neomoon-gateway/bundle.go, phone/nm-boot.el), so run this after
+adding, removing or renaming a file there or changing a require; tests/el-next/nm-boot-test.el
+fails the gate when the file is stale.
+The Emacs is $NEOMOON_GATE_EMACS, else the suite's (tests/el/emacs.nix).
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+TREE = "container/emacs-next"
+ORDER = TREE + "/phone/bundle.order"
+SKIP = '("init.el")'
+EXPR = """(progn
+  (require 'nm-reload)
+  (let ((files (append (directory-files %s t "\\\\`[^.].*\\\\.el\\\\'")
+                       (directory-files %s t "\\\\`[^.].*\\\\.el\\\\'"))))
+    (dolist (f (nm-reload-order
+                (seq-remove (lambda (f) (member (file-name-nondirectory f) '%s)) files)))
+      (princ (file-name-nondirectory f))
+      (terpri))))"""
+
+
+def emacs(root):
+    named = os.environ.get("NEOMOON_GATE_EMACS")
+    if named:
+        return named
+    nix = Path(root) / "tests/el/emacs.nix"
+    p = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "-f", str(nix)], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"no Emacs: {' '.join(p.stderr.split())[-200:]}")
+    return p.stdout.strip() + "/bin/emacs"
+
+
+def order(root):
+    base = (Path(root) / TREE).resolve()
+    quote = lambda path: '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    p = subprocess.run([emacs(root), "-Q", "--batch", "-L", str(base), "--eval", EXPR % (quote(base), quote(base / "phone"), SKIP)],
+                       capture_output=True, text=True)
+    if p.returncode or not p.stdout.strip():
+        raise RuntimeError(f"no order: {p.stderr.strip()[-300:]}")
+    return p.stdout
+
+
+def main(argv):
+    root = argv[0] if argv and argv[0] != "check" else "."
+    try:
+        text = order(root)
+    except (RuntimeError, OSError) as e:
+        print(f"neomoon-next-bundle: {e}", file=sys.stderr)
+        return 2
+    file = Path(root) / ORDER
+    if "check" in argv:
+        if not file.is_file() or file.read_text() != text:
+            print(f"{ORDER}: stale: run bin/neomoon-next-bundle")
+            return 1
+        return 0
+    file.write_text(text)
+    print(f"{ORDER}: {len(text.splitlines())} files")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

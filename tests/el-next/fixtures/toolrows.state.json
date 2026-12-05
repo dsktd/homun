@@ -1,0 +1,468 @@
+{
+ "session": {
+  "v": 1,
+  "id": "session",
+  "role": "manager",
+  "backend": "claude",
+  "mode": "headless",
+  "model": "m",
+  "cwd": "/w/project",
+  "state": "idle",
+  "started": 1.0,
+  "epoch": "e1"
+ },
+ "turns": [
+  {
+   "id": "t1",
+   "n": 1,
+   "state": "done",
+   "started": 1794973880.0,
+   "ended": null,
+   "usage": null
+  }
+ ],
+ "blocks": [
+  {
+   "id": "u1",
+   "turn": "t1",
+   "type": "user",
+   "text": "Do things",
+   "device": "host",
+   "state": "closed",
+   "text_fallback": "Do things"
+  },
+  {
+   "id": "m0:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Write",
+   "input": {
+    "file_path": "/w/new.nu",
+    "content": "a\nb\n"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Write]"
+  },
+  {
+   "id": "r:toolu_t0",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t0",
+   "ok": true,
+   "text": "File created successfully",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "File created successfully"
+  },
+  {
+   "id": "m1:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Agent",
+   "input": {
+    "description": "Fix the gate",
+    "subagent_type": "general-purpose",
+    "prompt": "go"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Agent]"
+  },
+  {
+   "id": "r:toolu_t1",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t1",
+   "ok": true,
+   "text": "Done\nall fixed",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "Done\nall fixed"
+  },
+  {
+   "id": "m2:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "SendMessage",
+   "input": {
+    "to": "mechanic",
+    "summary": "gate is red",
+    "message": "please look"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[SendMessage]"
+  },
+  {
+   "id": "r:toolu_t2",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t2",
+   "ok": true,
+   "text": "sent",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "sent"
+  },
+  {
+   "id": "m3:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "mcp__plugin_neomoon_emacs__buffer_get",
+   "input": {
+    "buffer": "*scratch*",
+    "max": 20
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[mcp__plugin_neomoon_emacs__buffer_get]"
+  },
+  {
+   "id": "r:toolu_t3",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t3",
+   "ok": true,
+   "text": "hello\nworld\nthree",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "hello\nworld\nthree"
+  },
+  {
+   "id": "m4:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "mcp__home-assistant__homeassistant__render_template",
+   "input": {
+    "template": "{{ now() }}"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[mcp__home-assistant__homeassistant__render_template]"
+  },
+  {
+   "id": "r:toolu_t4",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t4",
+   "ok": true,
+   "text": "2026",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "2026"
+  },
+  {
+   "id": "m5:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Read",
+   "input": {
+    "file_path": "/w/run.nu",
+    "offset": 10,
+    "limit": 5
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Read]"
+  },
+  {
+   "id": "r:toolu_t5",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t5",
+   "ok": true,
+   "text": "10\ta\n11\tb\n12\tc\n13\td\n14\te",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "10\ta\n11\tb\n12\tc\n13\td\n14\te"
+  },
+  {
+   "id": "m6:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Read",
+   "input": {
+    "file_path": "/w/lib.nu"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Read]"
+  },
+  {
+   "id": "r:toolu_t6",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t6",
+   "ok": true,
+   "text": "1\ta\n2\tb",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "1\ta\n2\tb"
+  },
+  {
+   "id": "m7:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Grep",
+   "input": {
+    "pattern": "fmt-tool",
+    "path": "/w/container"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Grep]"
+  },
+  {
+   "id": "r:toolu_t7",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t7",
+   "ok": true,
+   "text": "a.el\nb.el\nc.el",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "a.el\nb.el\nc.el"
+  },
+  {
+   "id": "m8:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Glob",
+   "input": {
+    "pattern": "**/*.el",
+    "path": "/w"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Glob]"
+  },
+  {
+   "id": "r:toolu_t8",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t8",
+   "ok": true,
+   "text": "x.el\ny.el",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "x.el\ny.el"
+  },
+  {
+   "id": "m9:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "WebFetch",
+   "input": {
+    "url": "https://example.org/docs/page",
+    "prompt": "summarise the page"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[WebFetch]"
+  },
+  {
+   "id": "r:toolu_t9",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t9",
+   "ok": true,
+   "text": "A summary\nof it",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "A summary\nof it"
+  },
+  {
+   "id": "m10:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "WebSearch",
+   "input": {
+    "query": "emacs overlays"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[WebSearch]"
+  },
+  {
+   "id": "r:toolu_t10",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t10",
+   "ok": true,
+   "text": "Links: [{\"title\":\"A\",\"url\":\"u\"},{\"title\":\"B\",\"url\":\"v\"}]",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "Links: [{\"title\":\"A\",\"url\":\"u\"},{\"title\":\"B\",\"url\":\"v\"}]"
+  },
+  {
+   "id": "m11:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "TodoWrite",
+   "input": {
+    "todos": [
+     {
+      "content": "Write it",
+      "status": "completed",
+      "activeForm": "Writing it"
+     },
+     {
+      "content": "Test it",
+      "status": "in_progress",
+      "activeForm": "Testing it"
+     },
+     {
+      "content": "Ship it",
+      "status": "pending",
+      "activeForm": "Shipping it"
+     }
+    ]
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[TodoWrite]"
+  },
+  {
+   "id": "r:toolu_t11",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t11",
+   "ok": true,
+   "text": "Todos have been modified",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "Todos have been modified"
+  },
+  {
+   "id": "m12:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Grep",
+   "input": {
+    "pattern": "nope("
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Grep]"
+  },
+  {
+   "id": "r:toolu_t12",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t12",
+   "ok": false,
+   "text": "regex parse error",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "regex parse error"
+  },
+  {
+   "id": "m13:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Agent",
+   "input": {
+    "description": "Refactor stage 4",
+    "subagent_type": "general-purpose",
+    "prompt": "go",
+    "run_in_background": true
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[Agent]"
+  },
+  {
+   "id": "r:toolu_t13",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t13",
+   "ok": true,
+   "text": "Async agent launched\nagentId: a225e2ace7f4bb819",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "Async agent launched\nagentId: a225e2ace7f4bb819"
+  },
+  {
+   "id": "m14:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "SendMessage",
+   "input": {
+    "to": "a225e2ace7f4bb819",
+    "summary": "use the new API",
+    "message": "please use the new API"
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[SendMessage]"
+  },
+  {
+   "id": "r:toolu_t14",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t14",
+   "ok": true,
+   "text": "sent",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "sent"
+  },
+  {
+   "id": "m15:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "mcp__plugin_neomoon_emacs__buffer_get",
+   "input": {
+    "buffer": "*scratch*",
+    "max": 20
+   },
+   "started": 1794973881.0,
+   "text_fallback": "[mcp__plugin_neomoon_emacs__buffer_get]"
+  },
+  {
+   "id": "r:toolu_t15",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_t15",
+   "ok": true,
+   "text": "hello\nworld\nthree",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "hello\nworld\nthree"
+  }
+ ],
+ "stream": {
+  "message": "",
+  "block": "",
+  "text_tail": "",
+  "tool": "",
+  "input_partial": "",
+  "at": 0.0
+ },
+ "permissions": [],
+ "todos": [],
+ "agents": [
+  {
+   "id": "toolu_t1",
+   "parent_block": "m1:0",
+   "type": "general-purpose",
+   "state": "running",
+   "task_id": ""
+  },
+  {
+   "id": "toolu_t13",
+   "parent_block": "m13:0",
+   "type": "general-purpose",
+   "state": "running",
+   "task_id": ""
+  }
+ ],
+ "usage": {
+  "context_tokens": 0,
+  "cost_usd": 0.0,
+  "rate_limits": {},
+  "at": 0.0
+ }
+}

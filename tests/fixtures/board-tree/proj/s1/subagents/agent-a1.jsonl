@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-12-02T10:00:00Z","message":{"role":"user","content":"lead the work"}}
+{"type":"assistant","timestamp":"2026-12-02T10:00:05Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_2","name":"Agent","input":{"description":"helper"}}]}}

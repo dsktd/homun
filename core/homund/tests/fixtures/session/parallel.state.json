@@ -1,0 +1,100 @@
+{
+  "session": {
+    "v": 1,
+    "id": "s1",
+    "role": "manager",
+    "backend": "claude",
+    "mode": "headless",
+    "model": "m",
+    "cwd": "/w",
+    "state": "idle",
+    "started": 1.0,
+    "epoch": "e1"
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "n": 1,
+      "state": "done",
+      "started": 2.0,
+      "ended": 6.0,
+      "usage": null
+    }
+  ],
+  "blocks": [
+    {
+      "id": "u0",
+      "turn": "t1",
+      "type": "user",
+      "text": "look",
+      "device": "phone",
+      "state": "closed",
+      "text_fallback": "look"
+    },
+    {
+      "id": "m1:0",
+      "turn": "t1",
+      "type": "tool_use",
+      "use_id": "tu1",
+      "tool": "Bash",
+      "input": {
+        "command": "sleep 5"
+      },
+      "started": 3.0,
+      "state": "closed",
+      "text_fallback": "[Bash] sleep 5"
+    },
+    {
+      "id": "m1:1",
+      "turn": "t1",
+      "type": "tool_use",
+      "use_id": "tu2",
+      "tool": "Read",
+      "input": {
+        "file_path": "/w/a"
+      },
+      "started": 3.0,
+      "state": "closed",
+      "text_fallback": "[Read] /w/a"
+    },
+    {
+      "id": "r:tu2",
+      "turn": "t1",
+      "type": "tool_result",
+      "tool_use": "tu2",
+      "ok": true,
+      "text": "one\ntwo",
+      "truncated": false,
+      "state": "closed",
+      "text_fallback": "ok one\ntwo"
+    },
+    {
+      "id": "r:tu1",
+      "turn": "t1",
+      "type": "tool_result",
+      "tool_use": "tu1",
+      "ok": true,
+      "text": "done",
+      "truncated": false,
+      "state": "closed",
+      "text_fallback": "ok done"
+    }
+  ],
+  "stream": {
+    "message": "",
+    "block": "",
+    "text_tail": "",
+    "tool": "",
+    "input_partial": "",
+    "at": 0.0
+  },
+  "permissions": [],
+  "todos": [],
+  "agents": [],
+  "usage": {
+    "context_tokens": 0,
+    "cost_usd": 0.01,
+    "rate_limits": {},
+    "at": 6.0
+  }
+}

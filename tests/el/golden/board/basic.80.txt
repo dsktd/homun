@@ -1,0 +1,9 @@
+NOW
+
+  All clear · 2 running · w or RET: Work page
+Status  Task
+Vibe
+All agents
+other
+● agent   Fix the gate
+● agent   Write docs

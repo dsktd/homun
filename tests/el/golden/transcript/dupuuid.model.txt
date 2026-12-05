@@ -1,0 +1,7 @@
+(prompt "u1") prompt nil
+(text "a1" 0) text (prompt "u1")
+(tool "toolu_df") tool (prompt "u1")
+(text "a3" 0) text (prompt "u1")
+(prompt "u2") prompt nil
+(tool "toolu_free") tool (prompt "u2")
+(text "a5" 0) text (prompt "u2")

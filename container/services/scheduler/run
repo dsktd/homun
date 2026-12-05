@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+# scheduler: `homund sched run live` fires the persistent schedules and the forecast alarms (bus,
+# ./events, ./history.jsonl, usage.sqlite, ./state.json); serve.py in `pages` mode beside it keeps the
+# page on 127.0.0.1:PORT, schedule.org, agenda.org and `claude-sched fire`, and fires nothing on time.
+# Rollback to serve.py firing (kept for one release): replace the last five lines with
+#   exec python3 ./serve.py "${PORT:-8424}"
+set -u
+cd "$(dirname "$0")" || exit
+# Installed once into the persistent profile, like usage-db does
+command -v python3 >/dev/null || flock /tmp/claude-nix-profile.lock nix profile install --profile /nix/var/nix/profiles/default nixpkgs#python3 || exit
+python3 ./serve.py "${PORT:-8424}" pages &
+# claude-sched HUPs the process group after a table change: serve.py reloads on it, homund would die
+# of it (it looks at the table every 5 s instead), so it ignores it
+trap '' HUP
+exec homund sched run live

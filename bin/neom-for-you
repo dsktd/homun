@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""What waits on the user, filed by the manager: Neomoon's "for you" pill reads it.
+
+homun-for-you add <id> <kind> <title> [command <text>]   kind: host, playtest, approval, ask
+homun-for-you del <id>
+homun-for-you list
+
+The file is ~/claude/.services/for-you/items.json (FOR_YOU_FILE overrides it), a JSON array of
+{id, kind, title, command?, since}. The manager owns it: only it writes, through this script
+(atomic rename); Emacs only reads it. Delete an item once the user has done it. Exit: 0 ok, 2 usage.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+FILE = Path(os.environ.get("FOR_YOU_FILE") or Path.home() / "claude/.services/for-you/items.json")
+KINDS = ("host", "playtest", "approval", "ask")
+
+
+def load():
+    try:
+        items = json.loads(FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    return [i for i in items if isinstance(i, dict) and "id" in i] if isinstance(items, list) else []
+
+
+def save(items):
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, indent=1) + "\n")
+    tmp.replace(FILE)
+
+
+def usage():
+    print("\n".join(__doc__.strip().splitlines()[2:5]), file=sys.stderr)
+    sys.exit(2)
+
+
+def main(argv):
+    if not argv:
+        usage()
+    op, rest = argv[0], argv[1:]
+    items = load()
+    if op == "list" and not rest:
+        for i in items:
+            print("\t".join([i["id"], i.get("kind", ""), i.get("title", ""), i.get("command", "")]))
+    elif op == "add" and len(rest) in (3, 5) and rest[1] in KINDS and (len(rest) == 3 or rest[3] == "command"):
+        item = {"id": rest[0], "kind": rest[1], "title": rest[2], "since": int(time.time())}
+        if len(rest) == 5:
+            item["command"] = rest[4]
+        save([i for i in items if i["id"] != rest[0]] + [item])
+    elif op == "del" and len(rest) == 1:
+        save([i for i in items if i["id"] != rest[0]])
+    else:
+        usage()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

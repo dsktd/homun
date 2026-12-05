@@ -1,0 +1,24 @@
+light landed   off fg #1a7f37 bg #d8d8d8 ratio 1.37 FAIL
+light landed   lit fg #FFFFFF bg #1a7f37 ratio 1.37 FAIL
+light working  off fg #0550ae bg #d8d8d8 ratio 8.59
+light working  lit fg #FFFFFF bg #0550ae ratio 8.59
+light queued   off fg #6e7781 bg #d8d8d8 ratio 8.59
+light queued   lit fg #000000 bg #6e7781 ratio 2.44 FAIL
+light failed   off fg #cf222e bg #d8d8d8 ratio 4.00 dim
+light failed   lit fg #FFFFFF bg #cf222e ratio 4.00 dim
+light blocked  off fg #9a6700 bg #d8d8d8 ratio 4.00 dim
+light blocked  lit fg #FFFFFF bg #9a6700 ratio 4.00 dim
+light kind     off fg #6e7781 bg #d8d8d8 ratio 8.59
+light kind     lit fg #000000 bg #6e7781 ratio 2.44 FAIL
+dark  landed   off fg #3fb950 bg #2c2c2c ratio 15.30
+dark  landed   lit fg #000000 bg #3fb950 ratio 15.30
+dark  working  off fg #79c0ff bg #2c2c2c ratio 16.75
+dark  working  lit fg #000000 bg #79c0ff ratio 16.75
+dark  queued   off fg #8b949e bg #2c2c2c ratio 21.00
+dark  queued   lit fg #000000 bg #8b949e ratio 21.00
+dark  failed   off fg #ff7b72 bg #2c2c2c ratio 5.25
+dark  failed   lit fg #000000 bg #ff7b72 ratio 5.25
+dark  blocked  off fg #d29922 bg #2c2c2c ratio 19.56
+dark  blocked  lit fg #000000 bg #d29922 ratio 19.56
+dark  kind     off fg #8b949e bg #2c2c2c ratio 21.00
+dark  kind     lit fg #000000 bg #8b949e ratio 21.00

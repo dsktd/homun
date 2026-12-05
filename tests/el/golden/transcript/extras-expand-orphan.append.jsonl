@@ -1,0 +1,2 @@
+{"type": "user", "uuid": "p2", "timestamp": "2026-11-18T03:51:30.000Z", "message": {"role": "user", "content": "[expand a1#7] gamma"}}
+{"type": "assistant", "uuid": "a2", "timestamp": "2026-11-18T03:51:32.000Z", "message": {"id": "m2", "content": [{"type": "text", "text": "<!-- expands a1#7 -->\nNo such item, so this is a plain reply."}]}}

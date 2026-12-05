@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-12-02T10:01:00Z","message":{"role":"user","content":"help"}}
+{"type":"assistant","timestamp":"2026-12-02T10:01:05Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_3","name":"Read","input":{"file_path":"/x"}}]}}

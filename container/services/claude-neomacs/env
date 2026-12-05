@@ -1,0 +1,2 @@
+NEOMACS_FLAKE=github:eval-exec/neomacs/a1125c8bc1eed2f5c6dfa5aa67edf27b3a777947#neomacs
+FONTCONFIG_FILE=/opt/homun/emacs/fonts.conf

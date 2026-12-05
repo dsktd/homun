@@ -1,0 +1,70 @@
+#!/bin/sh
+# neom-bench-neomacs <movement|transcript-scroll>: run a tests/bench bench under the Neomacs build
+# behind ~/claude/neomacs/current, in a GUI frame on a private headless Weston (pixman) with lavapipe
+# (software Vulkan). It never touches the user's display, a Neomacs slot or the GPU, so it takes no
+# gpu.lock. (Xvfb does not work: lavapipe cannot create an X11 surface there.)
+# Needs nothing but the manager container; the first run builds mesa, vulkan-loader, weston and the
+# libraries Neomacs loads at run time into GC-rooted links in ~/.cache/homun-neomacs-bench.
+# Output: the bench's own report on stdout.
+# Env: NEOMACS_BIN (default current's binary), BENCH_N / BENCH_TRANSCRIPTS (movement).
+set -eu
+bench=${1:?usage: neom-bench-neomacs <movement|transcript-scroll>}
+case $bench in movement | transcript-scroll | fx-install) ;; *) echo "neom-bench-neomacs: unknown bench $bench" >&2; exit 2 ;; esac
+root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+neomacs=${NEOMACS_BIN:-$HOME/claude/neomacs/current/bin/neomacs}
+[ -x "$neomacs" ] || { echo "neom-bench-neomacs: no Neomacs binary at $neomacs" >&2; exit 1; }
+roots=$HOME/.cache/homun-neomacs-bench
+mkdir -p "$roots"
+# mesa, the loader and the Wayland libraries must be built against the glibc the Neomacs binary
+# carries (a newer mesa fails with "GLIBC_2.44 not found" and Neomacs finds no Vulkan device), so
+# take the store paths from the build's own launcher when there is one, else from nixpkgs
+runner=$HOME/claude/neomacs/run-neomacs.sh
+for p in mesa:mesa:mesa-2 vulkan:vulkan-loader:vulkan-loader-1 xkb:libxkbcommon:libxkbcommon-1 wayland:wayland:wayland-1 weston:weston:weston-1; do
+	link=${p%%:*}; attr=${p#*:}; attr=${attr%%:*}; pat=${p##*:}
+	[ -e "$roots/$link" ] && continue
+	path=$(grep -o "/nix/store/[a-z0-9]*-$pat[0-9.]*" "$runner" 2>/dev/null | head -1 || true)
+	if [ -n "$path" ] && [ -e "$path" ]; then nix build --no-link -o "$roots/$link" "$path" >&2
+	else nix build --no-update-lock-file -o "$roots/$link" "nixpkgs#$attr" >&2; fi
+done
+emacs=$(nix build --impure --no-link --print-out-paths -f "$root/tests/el/emacs.nix")/bin/emacs
+# The packages the bench's Emacs sees (the wrapper's site-lisp), for Neomacs to load too
+site=$(grep -aho '/nix/store/[a-z0-9]*-emacs-packages-deps/share/emacs/site-lisp' "${emacs%/*}/emacs" "${emacs%/*}/.emacs-wrapped" 2>/dev/null | head -1 || true)
+work=$(mktemp -d /var/tmp/homun-bench-XXXXXX)
+wpid=
+trap '[ -z "$wpid" ] || kill "$wpid" 2>/dev/null; rm -rf "$work"' EXIT
+cp -r "$root/container/emacs" "$work/el"
+"$emacs" -Q --batch -L "$work/el" -L "$work/el/widgetry" -L "$work/el/apps" --eval '(setq byte-compile-warnings nil)' \
+	-f batch-byte-compile "$work"/el/*.el "$work"/el/widgetry/*.el "$work"/el/apps/*.el >/dev/null 2>&1 || true
+# A private compositor in its own runtime directory
+mkdir -p "$work/run" "$work/home" && chmod 700 "$work/run"
+real_home=$HOME
+export HOME=$work/home XDG_RUNTIME_DIR=$work/run WAYLAND_DISPLAY=bench-wayland
+unset DISPLAY
+"$roots/weston/bin/weston" --backend=headless --renderer=pixman --socket=bench-wayland >"$work/weston.log" 2>&1 &
+wpid=$!
+i=0
+while [ ! -S "$work/run/bench-wayland" ]; do
+	i=$((i + 1))
+	[ $i -le 100 ] || { echo "neom-bench-neomacs: weston did not start" >&2; cat "$work/weston.log" >&2; exit 1; }
+	sleep 0.1
+done
+export VK_ICD_FILENAMES=$roots/mesa/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_DRIVERS_PATH=$roots/mesa/lib/dri \
+	LD_LIBRARY_PATH=$roots/vulkan/lib:$roots/mesa/lib:$roots/xkb/lib:$roots/wayland/lib
+[ ! -f "$real_home/claude/neomacs/fonts.conf" ] || export FONTCONFIG_FILE=$real_home/claude/neomacs/fonts.conf
+out=$work/out.txt
+case $bench in
+movement) form="(let ((table (with-output-to-string (bench-main)))) (with-temp-file \"$out\" (insert table)))"; load="movement-bench"; export NEOMOON_BENCH_HOME=$real_home ;;
+transcript-scroll) form="(transcript-scroll-bench \"$out\")"; load="transcript-scroll" ;;
+fx-install) form="(fx-install-bench \"$out\")"; load="fx-install" ;;
+esac
+cd "$work/el"
+# An error in the bench must end Neomacs (it would stay up at the top level), so it is caught,
+# written to err and the Emacs killed; BENCH_TIMEOUT (seconds, default 600) bounds a hang
+timeout "${BENCH_TIMEOUT:-600}" "$neomacs" -Q -L . -L widgetry -L apps -L "$root/container/emacs-next" -L "$root/container/emacs-next/apps" -L "$root/tests/bench" ${site:+-L "$site"} \
+	--eval "(progn (condition-case e (progn ${site:+(load \"$site/subdirs.el\" nil t)} (load \"$load\" nil t) $form) (error (with-temp-file \"$work/err\" (insert (format \"%S\\n\" e))))) (kill-emacs))" \
+	>"$work/stdout" 2>"$work/stderr" || {
+	echo "neom-bench-neomacs: Neomacs exited $?" >&2; cat "$work/stderr" >&2; exit 1; }
+[ ! -s "$work/err" ] || { echo "neom-bench-neomacs: bench failed: $(cat "$work/err")" >&2; exit 1; }
+if [ -s "$out" ]; then cat "$out"; else cat "$work/stdout"; fi
+# the renderer reports a shader it cannot compile on stderr
+[ "$bench" != fx-install ] || grep -i "wgsl\|shader\|naga\|panic" "$work/stderr" || true

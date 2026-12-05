@@ -1,0 +1,93 @@
+{
+  "session": {
+    "v": 1,
+    "id": "s1",
+    "role": "manager",
+    "backend": "claude",
+    "mode": "headless",
+    "model": "m",
+    "cwd": "/w",
+    "state": "idle",
+    "started": 1.0,
+    "epoch": "e1"
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "n": 1,
+      "state": "done",
+      "started": 2.0,
+      "ended": 4.0,
+      "usage": null
+    },
+    {
+      "id": "t2",
+      "n": 2,
+      "state": "done",
+      "started": 5.0,
+      "ended": 8.0,
+      "usage": null
+    }
+  ],
+  "blocks": [
+    {
+      "id": "u0",
+      "turn": "t1",
+      "type": "user",
+      "text": "a",
+      "device": "host",
+      "state": "closed",
+      "text_fallback": "a"
+    },
+    {
+      "id": "m1:0",
+      "turn": "t1",
+      "type": "text",
+      "text": "x",
+      "state": "closed",
+      "text_fallback": "x"
+    },
+    {
+      "id": "n2",
+      "turn": "t2",
+      "type": "note",
+      "text": "Context compacted",
+      "state": "closed",
+      "text_fallback": "Context compacted"
+    },
+    {
+      "id": "u3",
+      "turn": "t2",
+      "type": "user",
+      "text": "b",
+      "device": "host",
+      "state": "closed",
+      "text_fallback": "b"
+    },
+    {
+      "id": "m2:0",
+      "turn": "t2",
+      "type": "text",
+      "text": "y",
+      "state": "closed",
+      "text_fallback": "y"
+    }
+  ],
+  "stream": {
+    "message": "",
+    "block": "",
+    "text_tail": "",
+    "tool": "",
+    "input_partial": "",
+    "at": 0.0
+  },
+  "permissions": [],
+  "todos": [],
+  "agents": [],
+  "usage": {
+    "context_tokens": 0,
+    "cost_usd": 0.0,
+    "rate_limits": {},
+    "at": 8.0
+  }
+}

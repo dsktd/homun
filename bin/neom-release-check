@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Run the curated tests that guard a release.
+
+homun-release-check [<dir>]
+    Run every test listed in <dir>/tests/release-check.list (default: the current directory, a checkout
+    of the launcher), in parallel, one process each, and print one `<test>: failed: <last lines>` line per
+    failure. Nothing else runs: the landing gate (`homun-gate fast`) runs no tests, so this is where a
+    release's stack of landings is tested, once, before it is released. Edit the list to change the set;
+    no test is deleted by leaving it off. Exit: 0 all passed, 1 a failure, 2 usage or an unreadable list.
+"""
+
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+RUNNERS = {".py": [sys.executable], ".sh": ["sh"]}
+
+
+def one(root, rel):
+    path = root / rel
+    runner = RUNNERS.get(path.suffix)
+    if not runner or not path.is_file():
+        return f"{rel}: failed: not a runnable test file"
+    try:
+        p = subprocess.run([*runner, str(path)], cwd=root, capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        return f"{rel}: failed: timed out after 900 s"
+    if p.returncode:
+        return f"{rel}: failed: " + " | ".join((p.stderr or p.stdout).strip().splitlines()[-6:])
+
+
+def main(argv):
+    if len(argv) > 1 or argv[:1] in (["help"], ["-h"], ["--help"]):
+        print(__doc__)
+        return 0 if argv else 2
+    root = Path(argv[0] if argv else ".").resolve()
+    try:
+        lines = (root / "tests/release-check.list").read_text().splitlines()
+    except OSError as e:
+        print(f"homun-release-check: {e}", file=sys.stderr)
+        return 2
+    tests = [t.strip() for t in lines if t.strip() and not t.lstrip().startswith("#")]
+    with ThreadPoolExecutor(min(len(tests), 8) or 1) as pool:
+        bad = [line for line in pool.map(lambda t: one(root, t), tests) if line]
+    print("\n".join(bad) or f"release-check: {len(tests)} tests passed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

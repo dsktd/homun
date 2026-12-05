@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""The Lean models of spec/ (the session shim, the repair lease): build them, check them, write their test vectors.
+
+neom-spec [<dir>] check
+    Print one line per failure, exit 1 on any:
+      - `lake build` of <dir>/spec fails or warns (Lean of the flake lock, which must be spec/lean-toolchain's)
+      - a .lean file of spec/ has a way around a proof (sorry, admit, an axiom, native_decide, ...)
+      - `verified` or `controls` of a model (spec/<Model>/Verified.lean) rests on an axiom other than
+        propext, Classical.choice and Quot.sound
+      - tests/contract/<model>-traces.json is not what spec/<Model>/Vectors.lean prints
+      - the daemon's tests that replay those traces through the real hub and the real lease fail
+      - Spec.lean, Verified.lean or Model.lean of a model differs from main and no commit of this branch that
+        touches them has a `Spec-change: <why>` line in its message
+neom-spec [<dir>] vectors
+    Write tests/contract/<model>-traces.json from each model.
+neom-spec [<dir>] due
+    Exit 0 when <dir> changes spec/, the daemon's session code, its lease or the vectors against main.
+
+<dir> defaults to the current directory. Used by bin/neom-gate; how it fits together: docs/spec.md.
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ALLOWED = {"propext", "Classical.choice", "Quot.sound"}
+MODELS = ("Shim", "Lease")
+FACTS = tuple(f"{m}.{fact}" for m in MODELS for fact in ("verified", "controls"))
+PINNED = tuple(f"spec/{m}/{f}.lean" for m in MODELS for f in ("Spec", "Verified", "Model"))
+VECTORS = {m: f"tests/contract/{m.lower()}-traces.json" for m in MODELS}
+WATCHED = re.compile(r"spec/|core/[^/]+/src/(session/|lease\.rs$)|bin/neom-spec$|tests/contract/(shim|lease)-traces\.json$")
+CHEATS = re.compile(r"\b(sorry|admit|native_decide|implemented_by|unsafe|extern|opaque)\b|^\s*axiom\b", re.M)
+TESTS = ("session::shim::traces", "lease::test::test_traces")  # one replay per model
+
+
+def lean(root, *cmd):
+    """Run CMD with the Lean of the repo's flake lock, if it is the one spec/lean-toolchain names."""
+
+    def run(*c):
+        return subprocess.run(["nix", "shell", "--inputs-from", str(root), "nixpkgs#lean4", "-c", *c],
+                              cwd=root / "spec", capture_output=True, text=True)
+
+    want = (root / "spec/lean-toolchain").read_text().strip().rpartition(":v")[2]
+    have = re.search(r"version (\S+?),", run("lean", "--version").stdout)
+    if not have or have.group(1) != want:
+        msg = f"spec: the flake lock has Lean {have and have.group(1)}, spec/lean-toolchain wants {want}: make them equal"
+        return subprocess.CompletedProcess(cmd, 1, "", msg)
+    return run(*cmd)
+
+
+def tail(p, n=8):
+    return " | ".join((p.stdout + p.stderr).strip().splitlines()[-n:])
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True).stdout
+
+
+def due(root, changed=None):
+    """True when the tree changes a file the model is about. CHANGED: paths relative to the root."""
+    if changed is None:
+        changed = git(root, "diff", "--name-only", "main").split()
+    return (root / "spec").is_dir() and any(WATCHED.match(str(c)) for c in changed)
+
+
+def vectors(root, model):
+    p = lean(root, "lake", "env", "lean", "--run", f"{model}/Vectors.lean")
+    return p.stdout if p.returncode == 0 and p.stdout.startswith("{") else None
+
+
+def pinned(root):
+    moved = git(root, "diff", "--name-only", "main", "--", *PINNED).split()
+    if not moved:
+        return []
+    said = git(root, "log", "--format=%B", "main..HEAD", "--", *PINNED)
+    if re.search(r"^Spec-change: \S", said, re.M):
+        return []
+    return [f"spec: {', '.join(moved)} changed without a `Spec-change: <why>` line in a commit message"]
+
+
+def check(root):
+    bad = []
+    for path in sorted((root / "spec").rglob("*.lean")):
+        if ".lake" in path.parts:
+            continue
+        for m in CHEATS.finditer(path.read_text()):
+            bad.append(f"{path.relative_to(root)}: `{m.group(0).strip()}` is not allowed in spec/")
+    bad += pinned(root)
+    p = lean(root, "lake", "build", "--wfail")
+    if p.returncode:
+        return bad + [f"spec: lake build failed: {tail(p)}"]
+    p = lean(root, "lake", "env", "lean", "Axioms.lean")
+    found = dict(re.findall(r"'([\w.]+)' depends on axioms: \[([^\]]*)\]", p.stdout.replace("\n", " ")))
+    found.update({name: "" for name in re.findall(r"'([\w.]+)' does not depend on any axioms", p.stdout)})
+    for fact in FACTS:
+        if p.returncode or fact not in found:
+            bad.append(f"spec: the axioms of {fact} could not be read: {tail(p, 3)}")
+            continue
+        extra = {a.strip() for a in found[fact].split(",") if a.strip()} - ALLOWED
+        if extra:
+            bad.append(f"spec: {fact} rests on {', '.join(sorted(extra))}")
+    for model, file in VECTORS.items():
+        want = vectors(root, model)
+        have = root / file
+        if want is None:
+            bad.append(f"spec: {model}/Vectors.lean did not run")
+        elif not have.is_file() or have.read_text() != want:
+            bad.append(f"{file} is not what the model prints: run bin/neom-spec vectors")
+    for shim in sorted(root.glob("core/*/src/session/shim.rs")):  # the daemon crate, found by its shim
+        crate = shim.parents[2] / "Cargo.toml"
+        p = subprocess.run(["nix", "shell", "nixpkgs#cargo", "nixpkgs#gcc", "-c", "cargo", "test", "--lib", "--manifest-path", str(crate), "--", *TESTS],
+                           capture_output=True, text=True)
+        if p.returncode or f"{len(TESTS)} passed" not in p.stdout:
+            bad.append(f"spec: the daemon does not replay the models' traces (cargo test --lib -- {' '.join(TESTS)}): {tail(p, 12)}")
+    return bad
+
+
+def main(argv):
+    args = argv[1:]
+    verb = args.pop() if args else ""
+    root = Path(args[0] if args else ".").resolve()
+    if verb == "due":
+        return 0 if due(root) else 1
+    if verb == "vectors":
+        for model, file in VECTORS.items():
+            text = vectors(root, model)
+            if text is None:
+                print(f"spec: {model}/Vectors.lean did not run", file=sys.stderr)
+                return 1
+            (root / file).write_text(text)
+        return 0
+    if verb == "check":
+        bad = check(root)
+        print("\n".join(bad), end="\n" if bad else "")
+        return 1 if bad else 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

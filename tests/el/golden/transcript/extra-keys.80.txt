@@ -1,0 +1,8 @@
+claude-transcript-mode n         claude-transcript-view-node-next
+claude-transcript-mode p         claude-transcript-view-node-prev
+claude-transcript-mode ^         claude-transcript-view-node-up
+claude-transcript-mode TAB       claude-transcript-view-toggle
+claude-transcript-mode <backtab> claude-transcript-view-cycle
+claude-transcript-mode RET       claude-transcript-visit
+claude-transcript-mode w         claude-transcript-copy
+claude-transcript-mode g         claude-transcript-refresh

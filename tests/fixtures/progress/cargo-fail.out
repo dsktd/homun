@@ -1,0 +1,14 @@
+{"reason":"compiler-artifact","package_id":"path+file:///tmp/rec/a#0.1.0","manifest_path":"/tmp/rec/a/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"a","src_path":"/tmp/rec/a/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":false},"features":[],"filenames":["/home/purplg/claude/.build/cargo/db/747f9ef3872e12/debug/deps/liba-80a5fbfa8359fccd.rlib","/home/purplg/claude/.build/cargo/db/747f9ef3872e12/debug/deps/liba-80a5fbfa8359fccd.rmeta"],"executable":null,"fresh":true}
+{"reason":"compiler-artifact","package_id":"path+file:///tmp/rec/b#0.1.0","manifest_path":"/tmp/rec/b/Cargo.toml","target":{"kind":["lib"],"crate_types":["lib"],"name":"b","src_path":"/tmp/rec/b/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":false},"features":[],"filenames":["/home/purplg/claude/.build/cargo/db/747f9ef3872e12/debug/deps/libb-6c4598cdfcd2356c.rlib","/home/purplg/claude/.build/cargo/db/747f9ef3872e12/debug/deps/libb-6c4598cdfcd2356c.rmeta"],"executable":null,"fresh":true}
+   Compiling app v0.1.0 (/tmp/rec/app)
+error[E0308]: mismatched types
+ --> src/main.rs:1:25
+  |
+1 | fn main() { let x: u8 = "s"; }
+  |                    --   ^^^ expected `u8`, found `&str`
+  |                    |
+  |                    expected due to this
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `app` (bin "app") due to 1 previous error
+{"reason":"build-finished","success":false}

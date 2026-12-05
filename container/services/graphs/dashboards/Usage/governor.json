@@ -1,0 +1,112 @@
+{
+  "uid": "governor",
+  "title": "Governor",
+  "description": "Will the 7-day budget be used up by the deadline, and how many agents does the budget governor advise? One row every 10 minutes from the budget-governor service, in usage.sqlite.",
+  "tags": ["homun", "usage"],
+  "schemaVersion": 39,
+  "editable": false,
+  "graphTooltip": 1,
+  "time": {"from": "now-3d", "to": "now+3d"},
+  "refresh": "1m",
+  "timezone": "America/New_York",
+  "templating": {"list": []},
+  "annotations": {"list": [
+    {"name": "Deadline", "enable": true, "iconColor": "#e0b400",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"},
+      "target": {"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "Anno", "queryType": "table", "timeColumns": ["time"],
+        "queryText": "select deadline*1000 as time, 'governor deadline' as text, 'deadline' as tags from governor where ts = (select max(ts) from governor) and deadline between $__from/1000 and $__to/1000",
+        "rawQueryText": "select deadline*1000 as time, 'governor deadline' as text, 'deadline' as tags from governor where ts = (select max(ts) from governor) and deadline between $__from/1000 and $__to/1000"}},
+    {"name": "7-day resets", "enable": true, "iconColor": "#8a5fd6",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"},
+      "target": {"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "Anno", "queryType": "table", "timeColumns": ["time"],
+        "queryText": "select distinct seven_day_resets_at*1000 as time, '7-day window reset' as text, '7d' as tags from samples where seven_day_resets_at between $__from/1000 and $__to/1000",
+        "rawQueryText": "select distinct seven_day_resets_at*1000 as time, '7-day window reset' as text, '7d' as tags from samples where seven_day_resets_at between $__from/1000 and $__to/1000"}}
+  ]},
+  "links": [{"type": "dashboards", "tags": ["homun"], "asDropdown": false, "icon": "dashboard", "title": "Dashboards", "includeVars": false, "keepTime": false, "targetBlank": false}],
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Are we on track?", "description": "On track when the 7-day use is at or above the target curve, behind when below.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "table",
+        "queryText": "select case when actual_used >= target_used then 'On track' else 'Behind' end as status from governor order by ts desc limit 1",
+        "rawQueryText": "select case when actual_used >= target_used then 'On track' else 'Behind' end as status from governor order by ts desc limit 1"}],
+      "fieldConfig": {"defaults": {"noValue": "no data", "color": {"mode": "thresholds"},
+        "mappings": [{"type": "value", "options": {"On track": {"color": "green"}, "Behind": {"color": "orange"}}}],
+        "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^status$/", "values": false}, "colorMode": "value", "graphMode": "none", "textMode": "value"}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Where will we land at the deadline?", "description": "Projected 7-day use at the deadline at the current pace. 100 % is the goal; above it the budget runs out early.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "table",
+        "queryText": "select projected from governor order by ts desc limit 1",
+        "rawQueryText": "select projected from governor order by ts desc limit 1"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "noValue": "no data", "color": {"mode": "thresholds"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "orange", "value": null}, {"color": "green", "value": 95}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 3, "type": "stat", "title": "How many agents should we add?", "description": "The governor's advice: positive adds agents, negative removes them, 0 holds.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "table",
+        "queryText": "select slots from governor order by ts desc limit 1",
+        "rawQueryText": "select slots from governor order by ts desc limit 1"}],
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 0, "noValue": "no data", "color": {"mode": "thresholds"},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}, {"color": "text", "value": 0}, {"color": "green", "value": 1}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 4, "type": "stat", "title": "How long until the deadline?", "description": "Time left until the deadline in target.json.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "table",
+        "queryText": "select max(deadline - cast(strftime('%s','now') as integer), 0) as left from governor order by ts desc limit 1",
+        "rawQueryText": "select max(deadline - cast(strftime('%s','now') as integer), 0) as left from governor order by ts desc limit 1"}],
+      "fieldConfig": {"defaults": {"unit": "dtdurations", "noValue": "no data", "color": {"mode": "fixed", "fixedColor": "text"}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none"}
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Are we on the curve to the deadline?", "description": "7-day use (orange) against the target curve (blue, dashed ahead) up to the deadline, the line at the right. The curve is the front-loaded shape, x to the power 0.85.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 0, "y": 4, "w": 24, "h": 9},
+      "targets": [
+        {"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"],
+          "queryText": "select ts as time, actual_used as \"used\" from governor where ts between $__from/1000 and $__to/1000 order by ts",
+          "rawQueryText": "select ts as time, actual_used as \"used\" from governor where ts between $__from/1000 and $__to/1000 order by ts"},
+        {"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "B", "queryType": "time series", "timeColumns": ["time"],
+          "queryText": "select ts as time, target_used as \"target\" from governor where ts between $__from/1000 and $__to/1000 union all select * from (with recursive l as (select ts, deadline, origin_ts, origin_pct, end_pct from governor order by ts desc limit 1), n(i) as (select 1 union all select i + 1 from n where i < 48) select cast(l.ts + i * (l.deadline - l.ts) / 48.0 as integer) as time, l.origin_pct + (l.end_pct - l.origin_pct) * pow(min(1.0, (l.ts + i * (l.deadline - l.ts) / 48.0 - l.origin_ts) / (l.deadline - l.origin_ts)), 0.85) as target from l, n where l.deadline > l.ts) order by time",
+          "rawQueryText": "select ts as time, target_used as \"target\" from governor where ts between $__from/1000 and $__to/1000 union all select * from (with recursive l as (select ts, deadline, origin_ts, origin_pct, end_pct from governor order by ts desc limit 1), n(i) as (select 1 union all select i + 1 from n where i < 48) select cast(l.ts + i * (l.deadline - l.ts) / 48.0 as integer) as time, l.origin_pct + (l.end_pct - l.origin_pct) * pow(min(1.0, (l.ts + i * (l.deadline - l.ts) / 48.0 - l.origin_ts) / (l.deadline - l.origin_ts)), 0.85) as target from l, n where l.deadline > l.ts) order by time"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "noValue": "no data", "min": 0, "max": 100,
+        "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": true, "axisBorderShow": false}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "used"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#d95926"}}]},
+          {"matcher": {"id": "byName", "options": "target"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#3987e5"}}, {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}]}
+        ]},
+      "options": {"tooltip": {"mode": "multi", "sort": "desc"}, "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}}
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Will we use the whole budget by the deadline?", "description": "Projected 7-day use at the deadline over time. The red line is 100 %: under it the budget is left over, over it the budget runs out early.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 0, "y": 13, "w": 12, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"],
+        "queryText": "select ts as time, projected as \"projected at the deadline\" from governor where ts between $__from/1000 and $__to/1000 order by ts",
+        "rawQueryText": "select ts as time, projected as \"projected at the deadline\" from governor where ts between $__from/1000 and $__to/1000 order by ts"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 0, "noValue": "no data", "min": 0, "color": {"mode": "fixed", "fixedColor": "#d95926"},
+        "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": true, "axisBorderShow": false, "thresholdsStyle": {"mode": "line"}},
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "red", "value": 100}]}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi", "sort": "desc"}, "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}}
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Are enough agents running?", "description": "Agents running (solid) against the agents the governor advises, the running count plus its advised slots (dashed). Slots are 0 while it holds.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "gridPos": {"x": 12, "y": 13, "w": 12, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"],
+        "queryText": "select ts as time, agents as \"running\", agents + slots as \"advised\" from governor where ts between $__from/1000 and $__to/1000 order by ts",
+        "rawQueryText": "select ts as time, agents as \"running\", agents + slots as \"advised\" from governor where ts between $__from/1000 and $__to/1000 order by ts"}],
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 0, "noValue": "no data", "min": 0,
+        "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "axisBorderShow": false}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "running"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#3987e5"}}]},
+          {"matcher": {"id": "byName", "options": "advised"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#fab219"}}, {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}]}
+        ]},
+      "options": {"tooltip": {"mode": "multi", "sort": "desc"}, "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}}
+    }
+  ]
+}

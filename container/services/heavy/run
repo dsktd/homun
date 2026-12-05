@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# heavy: finds heavy jobs in this container (cargo, rustc, nextest, nix build, emacs --batch ERT,
+# the GPU lock, the compile scripts) and reports each to the task list as a `heavy` task, with its
+# progress and CPU, for the board's NOW section. Idle: one cheap look every 10 s; 2 s while a job
+# runs. No port.
+set -u
+cd "$(dirname "$0")" || exit
+exec python3 -I ./heavy.py loop

@@ -1,0 +1,43 @@
+{
+  "about": "written by spec/Lease/Vectors.lean (bin/neom-spec vectors): do not edit",
+  "traces": [
+    {"name": "a held lease refuses another holder's take and release",
+      "steps": [
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "take", "holder": 1, "ok": false, "file": 0},
+        {"do": "release", "holder": 1, "ok": false, "file": 0},
+        {"do": "release", "holder": 0, "ok": true, "file": null},
+        {"do": "release", "holder": 0, "ok": true, "file": null},
+        {"do": "take", "holder": 1, "ok": true, "file": 1},
+        {"do": "take", "holder": 0, "ok": false, "file": 1},
+        {"do": "release", "holder": 1, "ok": true, "file": null}]},
+    {"name": "the holder takes again",
+      "steps": [
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "release", "holder": 0, "ok": true, "file": null},
+        {"do": "take", "holder": 0, "ok": true, "file": 0}]},
+    {"name": "a void lease is taken over, and its old holder cannot release the new one",
+      "steps": [
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "expire", "file": 0},
+        {"do": "take", "holder": 1, "ok": true, "file": 1},
+        {"do": "release", "holder": 0, "ok": false, "file": 1},
+        {"do": "take", "holder": 0, "ok": false, "file": 1},
+        {"do": "expire", "file": 1},
+        {"do": "expire", "file": 1},
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "take", "holder": 1, "ok": false, "file": 0},
+        {"do": "release", "holder": 1, "ok": false, "file": 0},
+        {"do": "release", "holder": 0, "ok": true, "file": null}]},
+    {"name": "a void lease is its holder's to take again or release",
+      "steps": [
+        {"do": "expire", "file": null},
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "expire", "file": 0},
+        {"do": "take", "holder": 0, "ok": true, "file": 0},
+        {"do": "take", "holder": 1, "ok": false, "file": 0},
+        {"do": "expire", "file": 0},
+        {"do": "release", "holder": 0, "ok": true, "file": null},
+        {"do": "take", "holder": 1, "ok": true, "file": 1}]}]
+}

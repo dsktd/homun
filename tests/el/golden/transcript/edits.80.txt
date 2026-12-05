@@ -1,0 +1,18 @@
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+Fix run.nu
+
+⟦tool toolu_e1 closed⟧
+✎ run.nu  +1 −1 ✓ 1 line
+⟦tool toolu_e2 closed⟧
+✎ run.nu  +1 −1 ✓ 1 line
+⟦tool toolu_e3 closed⟧
+✎ run.nu  +1 −1 ✓ 1 line
+⟦tool toolu_e4 closed⟧
+✎ run.nu  +1 −1 ✓ 1 line
+
+⟦text a9/0 open⟧
+Manager  22:51
+Done.

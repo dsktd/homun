@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Which Emacs daemon the Neomoon entry points talk to.
+
+editor-socket          print the socket path to use
+editor-socket show     one line: what is wanted, what is used, why
+editor-socket use gnu|a|b
+                       persist the wish (default a)
+
+Beside the wish it keeps two symlinks, swapped atomically (temporary link and rename) on every
+run, so nobody resolves a slot from the word again: editor/active points at the active daemon's
+service directory (claude-neomacs, claude-neomacs-b or emacs), editor/dev at the other Neomacs
+slot's (never the active one's, never GNU's). The user's paths resolve through active only,
+agents' calls through dev only (the rpc router).
+
+The wish is the word in ~/claude/.services/editor/use, a daemon's bus name: `neomacs` (the
+Neomacs slot a, service claude-neomacs; the word from before the slots, so older readers keep
+working), `b` (slot b, claude-neomacs-b) or `gnu`. Its daemon is always the one used,
+never another that happens to run (GNU Emacs is the backup, chosen only by `use gnu`); when
+it does not answer that is logged (editor/log, one line per change) and left in
+editor/state.json for the doctor.
+"""
+
+import json
+import os
+import socket
+import sys
+import time
+
+ROOT = os.path.expanduser("~/claude/.services")
+DIR = os.path.join(ROOT, "editor")
+SOCKETS = {
+    "gnu": os.path.join(ROOT, "emacs", "socket"),
+    "neomacs": os.path.join(ROOT, "claude-neomacs", "socket"),
+    "b": os.path.join(ROOT, "claude-neomacs-b", "socket"),
+}
+SERVICE_DIRS = {"gnu": "emacs", "neomacs": "claude-neomacs", "b": "claude-neomacs-b"}
+# The development slot of each active daemon: the other Neomacs slot
+DEV = {"gnu": "b", "neomacs": "b", "b": "neomacs"}
+DEFAULT = "neomacs"
+# What `use` takes besides the bus names: slot a, and neo from before the slots
+ALIASES = {"a": "neomacs", "neo": "neomacs"}
+
+
+def wanted():
+    try:
+        with open(os.path.join(DIR, "use")) as f:
+            word = f.read().strip()
+    except OSError:
+        return DEFAULT
+    return word if word in SOCKETS else DEFAULT
+
+
+def relink(name, target):
+    """Point editor/NAME at the service directory TARGET (relative), atomically."""
+    path = os.path.join(DIR, name)
+    want = os.path.join("..", target)
+    try:
+        if os.readlink(path) == want:
+            return
+    except OSError:
+        pass
+    tmp = f"{path}.tmp{os.getpid()}"
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    os.symlink(want, tmp)
+    os.replace(tmp, path)
+
+
+def link(want):
+    """editor/active and editor/dev for the wish WANT."""
+    os.makedirs(DIR, exist_ok=True)
+    relink("active", SERVICE_DIRS[want])
+    relink("dev", SERVICE_DIRS[DEV[want]])
+
+
+def live(path):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(2)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def choose():
+    """(want, using, reason): always the chosen daemon, never another one that happens to
+    run; reason says when it does not answer (callers then fail: `neom editor use gnu` is the
+    way to the backup)."""
+    want = wanted()
+    if live(SOCKETS[want]):
+        return want, want, ""
+    return want, want, f"{want} daemon does not answer on {SOCKETS[want]}"
+
+
+def record(want, using, reason):
+    """Keep state.json; one log line when the outcome changed."""
+    os.makedirs(DIR, exist_ok=True)
+    state = {"want": want, "using": using, "reason": reason, "ts": int(time.time())}
+    path = os.path.join(DIR, "state.json")
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    if (old.get("using"), old.get("reason")) != (using, reason):
+        with open(os.path.join(DIR, "log"), "a") as log:
+            line = f"{time.strftime('%F %T')} using {using}"
+            log.write(f"{line} ({reason})\n" if reason else f"{line}\n")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def main(argv):
+    if argv[:1] == ["use"]:
+        word = ALIASES.get(argv[1], argv[1]) if len(argv) == 2 else ""
+        if word not in SOCKETS:
+            sys.exit("usage: editor-socket use gnu|a|b")
+        os.makedirs(DIR, exist_ok=True)
+        tmp = os.path.join(DIR, "use.tmp")
+        with open(tmp, "w") as f:
+            f.write(word + "\n")
+        os.replace(tmp, os.path.join(DIR, "use"))
+        argv = ["show"]
+    want, using, reason = choose()
+    try:
+        link(want)
+        record(want, using, reason)
+    except OSError:
+        pass
+    if argv == ["show"]:
+        print(f"wanted {want}, using {using}" + (f": {reason}" if reason else ""))
+    elif argv:
+        sys.exit("usage: editor-socket [show | use gnu|a|b]")
+    else:
+        print(SOCKETS[using])
+    if reason:
+        print(f"editor: {reason} (the backup: neom editor use gnu)", file=sys.stderr)
+
+
+main(sys.argv[1:])

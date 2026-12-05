@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""Land a feature branch on the launcher checkout's main through the merge queue.
+
+neom-land <branch> [<worktree>] [wait <seconds>] [as <holder>] [tree <run> <node>] [priority]
+    queue <branch> and wait (default 7200 s) for its result. Entries land one at a time, oldest first
+    (priority entries, and branches named fix/gate-*, before the others; a branch has one entry, a new
+    submit replaces its old one):
+    take the repair lease (holder default $NEOMOON_ROLE or "manager"), rebase <branch> in its worktree
+    onto main (a conflict in plugin.json's version alone keeps main's), bin/neom-gate fast (static checks of the
+    changed files only, no test suites: see the gate's help), bump plugin.json's version once as a commit of
+    its own (branches should not bump it), fast-forward main of the launcher checkout, release the lease, touch
+    ~/claude/.services/neomoon/live-request; with tree, record the landed commits on that work-tree node
+    via homun-tree, the only way to land one. A rebase conflict is aborted and a failed gate leaves
+    main alone: resolve or fix in the worktree, re-test, run again. <worktree> defaults to the worktree
+    that has <branch> checked out. An entry still queued when the wait runs out stays queued, flagged "no waiter":
+    whoever next holds the spool's flock lands it.
+    After a landing, each tracker issue the landed commits declare (a `Fixes: #N` or `Task: N` line in a commit
+    body, or the branch name fix/<N>-...) gets `tracker note N "<sha>: <subject>"` and `tracker state N done`;
+    a tracker that is unreachable is logged to stderr and never fails the landing.
+neom-land queue
+    list the entries: state (queued, landing, landed, conflict, gate-failed, failed), branch, holder, node, age,
+    and the flags priority and no waiter.
+
+The gate fails a branch only on failures main does not have: main's own gate result is run once per
+main sha (spool/baseline.cache); a failure line main has is reported "pre-existing" and does not block,
+(main's red gate is logged to ~/claude/.services/gate/main-red.jsonl and alarmed to the manager as gate-main-red, once per main sha),
+and a new failure is retried once, one that is gone on the retry is flaky (both logged to ~/claude/.services/gate/flaky.jsonl).
+
+There is no lander service: the queue is a spool of one JSON file per entry, and whichever
+waiting submitter holds the spool's flock lands every queued entry, so a queue with a waiter
+always drains and a lander that died leaves its entry to the next one. The launcher checkout
+is always ~/claude/_tools/homun; REPO overrides it, LEASE_FILE the lease, NEOMOON_MERGE_QUEUE the
+spool (tests). Exit: 0 landed, 1 failed, 2 usage.
+"""
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = Path(os.environ.get("REPO") or Path.home() / "claude/_tools/homun")
+LEASE = HERE / "homun-lease"
+SERVICES = Path.home() / "claude/.services"
+
+
+def state(rel):
+    """services/neomoon/<rel>, else the old directory's while it exists (`neom migrate` moves it)."""
+    new, old = SERVICES / "neomoon" / rel, SERVICES / "homun" / rel
+    return new if new.exists() or not old.exists() else old
+
+
+SPOOL = Path(os.environ.get("NEOMOON_MERGE_QUEUE") or os.environ.get("HOMUN_MERGE_QUEUE") or state("merge-queue"))
+GATE = os.environ.get("NEOMOON_GATE") or os.environ.get("HOMUN_GATE") or HERE / "homun-gate"  # NEOMOON_GATE: a fake gate (tests)
+FINAL = ("landed", "conflict", "gate-failed", "failed")
+KEEP = 86400  # a final entry nobody collected is dropped after a day
+
+
+class Failed(Exception):
+    def __init__(self, reason, state="failed"):
+        super().__init__(reason)
+        self.state = state
+
+
+def run(cmd, cwd=None):
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if p.returncode:
+        raise Failed(f"{' '.join(map(str, cmd))}: {(p.stderr or p.stdout).strip()}")
+    return p.stdout.strip()
+
+
+def worktree_of(branch):
+    path = None
+    for line in run(["git", "worktree", "list", "--porcelain"], REPO).splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    raise Failed(f"no worktree has {branch} checked out; pass one")
+
+
+def request_live():
+    """Ask the host service to sync the live container code now (it ticks anyway)."""
+    try:
+        request = Path(os.environ.get("LIVE_REQUEST") or state("live-request"))
+        request.parent.mkdir(parents=True, exist_ok=True)
+        request.touch()
+    except OSError:
+        pass
+
+
+# The spool: <ns>-<pid>.json files, so name order is submit order.
+
+
+def read(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write(path, entry):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entry))
+    tmp.rename(path)
+
+
+def entries():
+    return [(p, e) for p in sorted(SPOOL.glob("*.json")) if (e := read(p))]
+
+
+PLUGINS = ("container/channels/neomoon/.claude-plugin/plugin.json", "container/channels/homun/.claude-plugin/plugin.json")
+VERSION = re.compile(r'("version":\s*")(\d+)\.(\d+)\.(\d+)(")')
+
+
+def plugin_path(wt):
+    """The plugin.json whose version a landing bumps: the neomoon plugin when the checkout has it, else homun."""
+    return next((p for p in PLUGINS if (Path(wt) / p).exists()), PLUGINS[-1])
+
+
+def git_ok(args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env={**os.environ, "GIT_EDITOR": "true"})
+
+
+def rebase(wt):
+    """Rebase the branch at WT onto main. A conflict only in the plugin version (a branch that still
+    bumps it) keeps main's version; any other conflict aborts the rebase and raises Failed("conflict")."""
+    p = git_ok(["rebase", "main"], wt)
+    while p.returncode:
+        conflicted = git_ok(["diff", "--name-only", "--diff-filter=U"], wt).stdout.split()
+        if len(conflicted) == 1 and conflicted[0] in PLUGINS:
+            git_ok(["checkout", "--ours", "--", conflicted[0]], wt)  # in a rebase, ours is main's side
+            git_ok(["add", conflicted[0]], wt)
+            p = git_ok(["rebase", "--continue"], wt)
+            if p.returncode and "No changes" in p.stdout + p.stderr:
+                p = git_ok(["rebase", "--skip"], wt)
+            continue
+        git_ok(["rebase", "--abort"], wt)
+        raise Failed(f"git rebase main: {(p.stderr or p.stdout).strip()}", "conflict")
+
+
+def bump(wt):
+    """The one plugin.json patch bump of a landing, its own commit on top of the branch."""
+    plugin = plugin_path(wt)
+    f = Path(wt) / plugin
+    text = f.read_text() if f.exists() else ""
+    m = VERSION.search(text)
+    if not m:
+        return
+    v = f"{m[2]}.{m[3]}.{int(m[4]) + 1}"
+    f.write_text(text[: m.start()] + f"{m[1]}{v}{m[5]}" + text[m.end() :])
+    run(["git", "add", plugin], wt)
+    run(["git", "-c", "user.name=homun-land", "-c", "user.email=homun-land@localhost", "commit", "-q", "-m", f"plugin {v}"], wt)
+
+
+TRACKER_LINE = re.compile(r"^\s*(?:Fixes|Task):?\s+#?(\d+(?:\s*,\s*#?\d+)*)\s*$", re.I | re.M)
+BRANCH_ID = re.compile(r"^fix/(\d+)-")
+
+
+def tracker_ids(branch, commits):
+    """Tracker ids a landing closes: {id: (sha, subject)} from the branch name fix/<N>-... (the last commit)
+    and `Fixes: #N` / `Task: N` lines in commit bodies. COMMITS is a list of (sha, subject, body), oldest first."""
+    ids = {}
+    if (m := BRANCH_ID.match(branch)) and commits:
+        ids[m[1]] = commits[-1][:2]
+    for sha, subject, body in commits:
+        for m in TRACKER_LINE.finditer(body):
+            for n in re.findall(r"\d+", m[1]):
+                ids[n] = (sha, subject)
+    return ids
+
+
+def close_tracker(branch, before):
+    """Note and close the tracker issues the landed commits declare. Best effort: a tracker that is down is
+    logged to stderr and never fails the landing. $NEOMOON_TRACKER overrides the tracker command (tests)."""
+    tracker = os.environ.get("NEOMOON_TRACKER") or "tracker"
+    try:
+        out = run(["git", "log", "--reverse", "--format=%h%x1f%s%x1f%b%x1e", f"{before}..main"], REPO)
+        commits = [(*(f.strip("\n") for f in rec.split("\x1f", 2)), "")[:3] for rec in out.split("\x1e") if rec.strip()]
+        for n, (sha, subject) in tracker_ids(branch, commits).items():
+            for args in (["note", n, f"{sha}: {subject}"], ["state", n, "done"]):
+                p = subprocess.run([tracker, *args], capture_output=True, text=True, timeout=60)
+                if p.returncode:
+                    print(f"homun-land: tracker {' '.join(args[:2])} failed: {(p.stderr or p.stdout).strip()}", file=sys.stderr)
+                    break
+    except (OSError, subprocess.SubprocessError, Failed) as err:
+        print(f"homun-land: tracker close skipped: {err}", file=sys.stderr)
+
+
+def land_one(e):
+    """Land the entry E; return the new short main or raise Failed with the state to record."""
+    wt, branch = e["worktree"], e["branch"]
+    run(["python3", LEASE, "take", e["holder"], f"land {branch}", "wait", str(e["lease_wait"])])
+    try:
+        rebase(wt)
+        pre_existing = gate_branch(wt)
+        bump(wt)
+        before = run(["git", "rev-parse", "main"], REPO)
+        run(["git", "merge", "--ff-only", branch], REPO)
+        request_live()
+    finally:
+        subprocess.run(["python3", LEASE, "release", e["holder"]], capture_output=True)
+    close_tracker(branch, before)
+    if e["tree"]:
+        commits = run(["git", "rev-list", "--reverse", f"{before}..main"], REPO).split()
+        try:
+            run(["python3", HERE / "homun-tree", "land", *e["tree"], *commits])
+        except Failed as err:
+            raise Failed(f"landed on main, but the tree record failed: {err}") from None
+    return run(["git", "rev-parse", "--short", "main"], REPO), pre_existing
+
+
+def gate_failures(path):
+    """Run the gate on PATH; the set of its failure lines (empty when it passes)."""
+    p = subprocess.run(["python3", GATE, path, "fast"], capture_output=True, text=True)
+    lines = {line for line in (p.stdout or p.stderr).splitlines() if line.strip()}
+    if p.returncode and not lines:
+        lines = {f"the gate exited {p.returncode} without a message"}
+    return lines if p.returncode else set()
+
+
+def baseline():
+    """The failure lines of main's own gate, run once per main sha and kept in the spool."""
+    sha = run(["git", "rev-parse", "main"], REPO)
+    cache = SPOOL / "baseline.cache"  # not *.json: those are entries
+    got = read(cache)
+    if got and got.get("sha") == sha:
+        return set(got["lines"])
+    lines = gate_failures(str(REPO))
+    write(cache, {"sha": sha, "lines": sorted(lines)})
+    if lines:
+        main_red(sha, lines)
+    return lines
+
+
+def main_red(sha, lines):
+    """main's own gate fails: record it (gate/main-red.jsonl, once per main sha) and alarm the manager, so a
+    broken test is not tolerated in silence. Best effort: never blocks a landing."""
+    log = Path(os.environ.get("NEOMOON_MAIN_RED_LOG") or SERVICES / "gate/main-red.jsonl")
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a") as f:
+            f.write(json.dumps({"ts": time.time(), "sha": sha, "lines": sorted(lines)}) + "\n")
+        if not os.environ.get("NEOMOON_MAIN_RED_QUIET"):
+            subprocess.run(["python3", HERE / "homun-msg", "send", "manager", "gate-main-red",
+                            f"main {sha[:8]} fails its own gate (landings still pass, fix it): " + " | ".join(sorted(lines))[:600]],
+                           capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def log_excused(wt, lines, kind):
+    """Append one JSON line per excused failure LINES to the gate's flaky log (bin/neom-gate flaky sums it up).
+    KIND is "excused" (main has the failure too) or "flaky" (gone on one retry)."""
+    log = Path(os.environ.get("NEOMOON_GATE_LOG") or Path.home() / "claude/.services/gate/flaky.jsonl")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    rev = run(["git", "rev-parse", "HEAD"], wt)
+    with open(log, "a") as f:
+        for line in sorted(lines):
+            f.write(json.dumps({"ts": time.time(), "test": line.split(": ")[0], "kind": kind, "rev": rev}) + "\n")
+
+
+def gate_branch(wt):
+    """Gate the rebased branch at WT. It fails only on failures main does not have: those main has are
+    returned (pre-existing, no block), a failure that is gone on one retry is logged to the gate's flaky.jsonl.
+    Raise Failed("gate-failed") on a failure that is new and stays."""
+    lines = gate_failures(wt)
+    if not lines:
+        return []
+    base = baseline()
+    new = lines - base
+    if new:
+        again = gate_failures(wt)
+        log_excused(wt, new - again, "flaky")
+        lines, new = again, again - base
+    if new:
+        raise Failed("gates failed, main left alone:\n" + "\n".join(sorted(new)), "gate-failed")
+    log_excused(wt, lines & base, "excused")
+    return sorted(lines & base)
+
+
+def drain():
+    """Land every queued entry, oldest first; the caller holds the spool lock."""
+    now = time.time()
+    for p, e in entries():
+        if e["state"] == "landing":  # its lander died
+            write(p, {**e, "state": "queued"})
+        elif e["state"] in FINAL and now - e.get("done", now) > KEEP:
+            p.unlink(missing_ok=True)
+    while queued := [(p, e) for p, e in entries() if e["state"] == "queued"]:
+        queued.sort(key=lambda pe: not pe[1].get("priority"))  # stable: submit order within each class
+        p, e = queued[0]
+        write(p, {**e, "state": "landing"})
+        try:
+            head, pre = land_one(e)
+            e = {**e, "state": "landed", "head": head, "pre_existing": pre}
+        except Failed as err:
+            e = {**e, "state": err.state, "reason": str(err)}
+        write(p, {**e, "done": time.time()})
+
+
+def submit(branch, worktree, holder, wait, tree, priority=False):
+    """Queue BRANCH, land the queue while nobody else does, and return its final entry."""
+    if run(["git", "rev-parse", "--abbrev-ref", "HEAD"], REPO) != "main":
+        raise Failed(f"{REPO} is not on main")
+    wt = str(Path(worktree or worktree_of(branch)).resolve())
+    if Path(wt) == REPO.resolve():
+        raise Failed(f"{branch} is checked out in {REPO} itself; land from a worktree")
+    if run(["git", "status", "--porcelain", "--untracked-files=no"], wt):
+        raise Failed(f"{wt} has uncommitted changes")
+    if run(["git", "rev-parse", "--abbrev-ref", "HEAD"], wt) != branch:
+        raise Failed(f"{wt} is not on {branch}")
+    SPOOL.mkdir(parents=True, exist_ok=True)
+    me = SPOOL / f"{time.time_ns()}-{os.getpid()}.json"
+    entry = {"branch": branch, "worktree": wt, "holder": holder, "tree": tree, "lease_wait": wait,
+             "submitted": time.time(), "state": "queued", "priority": priority or branch.startswith("fix/gate-")}
+    # One entry per branch: a new submit replaces the old one, unless that is landing right now
+    for p, e in entries():
+        if e["branch"] != branch:
+            continue
+        if e["state"] == "landing":
+            me = p
+        else:
+            p.unlink(missing_ok=True)
+    if me.exists():
+        write(me, {**read(me), "no_waiter": False})
+    else:
+        write(me, entry)
+    deadline = time.monotonic() + wait
+    with open(SPOOL / ".lock", "w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                try:
+                    drain()
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+            e = read(me)
+            if not e:
+                raise Failed(f"{branch} was submitted again; this entry is replaced")
+            if e["state"] in FINAL:
+                me.unlink(missing_ok=True)
+                return e
+            if time.monotonic() >= deadline:
+                if e["state"] == "queued":
+                    write(me, {**e, "no_waiter": True})
+                    raise Failed(f"still queued after {wait} s; left in the queue with no waiter, the next lander takes it")
+                raise Failed(f"still landing after {wait} s; see homun-land queue")
+            time.sleep(0.2)
+
+
+def show_queue():
+    now = time.time()
+    for _, e in entries() if SPOOL.is_dir() else []:
+        node = "/".join(e["tree"] or []) or "-"
+        flags = "".join(f"  {f}" for f, on in (("priority", e.get("priority")), ("no waiter", e.get("no_waiter"))) if on)
+        print(f"{e['state']:<11} {e['branch']}  {e['holder']}  {node}  {int(now - e['submitted'])}s{flags}")
+
+
+def main(argv):
+    if argv == ["queue"]:
+        show_queue()
+        return 0
+    args, opts = list(argv), {"wait": "7200", "as": os.environ.get("NEOMOON_ROLE") or os.environ.get("HOMUN_ROLE") or "manager"}
+    tree = None
+    priority = "priority" in args[1:]
+    if priority:
+        args.remove("priority")
+    if "tree" in args:
+        i = args.index("tree")
+        tree, args = args[i + 1 : i + 3], args[:i] + args[i + 3 :]
+    while len(args) >= 2 and args[-2] in opts:
+        opts[args[-2]] = args[-1]
+        args = args[:-2]
+    if not 1 <= len(args) <= 2 or args[0] == "help" or not opts["wait"].isdigit():
+        print(__doc__)
+        return 0 if args[:1] == ["help"] else 2
+    try:
+        e = submit(args[0], args[1] if len(args) > 1 else None, opts["as"], int(opts["wait"]), tree, priority)
+    except Failed as err:
+        print(f"homun-land: {err}", file=sys.stderr)
+        return 1
+    if e["state"] != "landed":
+        print(f"homun-land: {e['state']}: {e['reason']}", file=sys.stderr)
+        return 1
+    print(f"landed {args[0]} on main at {e['head']}")
+    for line in e.get("pre_existing") or []:
+        print(f"pre-existing on main, not blocking: {line}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

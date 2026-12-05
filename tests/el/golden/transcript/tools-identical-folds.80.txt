@@ -1,0 +1,245 @@
+--- initial
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+List the files
+
+⟦tool toolu_11 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_12 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_13 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a19/0 open⟧
+Manager  22:51
+Listed it three times.
+
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+Manager  22:52
+Listed it three times again.
+--- open the 2nd
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+List the files
+
+⟦tool toolu_11 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_12 open⟧
+ $ ls -l   # List ✓ 3 lines
+# List
+ls -l
+Result:
+total 0
+file-a
+file-b
+⟦tool toolu_13 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a19/0 open⟧
+Manager  22:51
+Listed it three times.
+
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+Manager  22:52
+Listed it three times again.
+--- append a result and entries
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+List the files
+
+⟦tool toolu_11 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_12 open⟧
+ $ ls -l   # List ✓ 3 lines
+# List
+ls -l
+Result:
+total 0
+file-a
+file-b
+⟦tool toolu_13 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a19/0 open⟧
+Manager  22:51
+Listed it three times.
+
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+Manager  22:52
+Listed it three times again.
+
+⟦tool toolu_24 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦turn u3 open⟧
+You  22:53
+One more
+
+⟦text a31/0 open⟧
+Manager  22:53
+Nothing more.
+--- trim
+⟦root - open⟧
+session  project
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+Manager  22:52
+Listed it three times again.
+
+⟦tool toolu_24 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦turn u3 open⟧
+You  22:53
+One more
+
+⟦text a31/0 open⟧
+Manager  22:53
+Nothing more.
+--- load earlier
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+List the files
+
+⟦tool toolu_11 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_12 open⟧
+ $ ls -l   # List ✓ 3 lines
+# List
+ls -l
+Result:
+total 0
+file-a
+file-b
+⟦tool toolu_13 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a19/0 open⟧
+Manager  22:51
+Listed it three times.
+
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+Manager  22:52
+Listed it three times again.
+
+⟦tool toolu_24 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦turn u3 open⟧
+You  22:53
+One more
+
+⟦text a31/0 open⟧
+Manager  22:53
+Nothing more.
+--- full re-render
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+List the files
+
+⟦tool toolu_11 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_12 open⟧
+ $ ls -l   # List ✓ 3 lines
+# List
+ls -l
+Result:
+total 0
+file-a
+file-b
+⟦tool toolu_13 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a19/0 open⟧
+Manager  22:51
+Listed it three times.
+
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+Manager  22:52
+Listed it three times again.
+
+⟦tool toolu_24 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦turn u3 open⟧
+You  22:53
+One more
+
+⟦text a31/0 open⟧
+Manager  22:53
+Nothing more.

@@ -1,0 +1,16 @@
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Draw the flow
+
+⟦text a1/0 open⟧
+Manager  22:51
+Here:
+
+mermaid  no image support here, source shown
+mermaid
+graph TD
+  A-->B
+
+Done.

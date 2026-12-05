@@ -1,0 +1,25 @@
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Options?
+
+⟦text a1/0 open⟧
+Manager  22:51
+Options:
+- alpha is first
+- beta is second
+--- answered
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Options?
+
+⟦text a1/0 open⟧
+Manager  22:51
+Options:
+- alpha is first
+⌄ Alpha means it comes first.
+- because of the order
+- beta is second

@@ -1,0 +1,101 @@
+;;; neomoon-clock-test.el --- ERT for neomoon-clock -*- lexical-binding: t -*-
+(require 'ert)
+(require 'neomoon-clock)
+
+(defmacro neomoon-clock-test--with (&rest body)
+  `(let ((neomoon-clock--clients nil) (neomoon-clock--timer nil) (neomoon-clock--level 0)
+         (neomoon-clock--fast 0) (neomoon-clock--unfocused-since nil) (neomoon-clock--wanted nil)
+         (neomoon-clock-slow-hook nil) (neomoon-clock--periods nil)
+         (neomoon-clock--active t) (neomoon-clock--running-period nil)
+         (neomoon-clock-visible-function (lambda () t))
+         (neomoon-clock-focused-function (lambda () t)))
+     (unwind-protect (progn ,@body) (neomoon-clock--stop))))
+
+(ert-deftest neomoon-clock-timer-only-while-animating ()
+  (neomoon-clock-test--with
+   (should (= 0 (neomoon-clock-timers)))
+   (neomoon-clock-register 'a (lambda (_) nil))
+   (should (= 1 (neomoon-clock-timers)))
+   (neomoon-clock-tick)
+   (should (= 0 (neomoon-clock-timers)))
+   (neomoon-clock-register 'a (lambda (_) t))
+   (neomoon-clock-register 'b (lambda (_) t))
+   (neomoon-clock-tick)
+   (should (= 1 (neomoon-clock-timers)))))
+
+(ert-deftest neomoon-clock-over-budget-leads-to-slow ()
+  (neomoon-clock-test--with
+   (let* ((now 0.0) (slow nil)
+          (neomoon-clock-time-function (lambda () (setq now (+ now 0.01)))))
+     (add-hook 'neomoon-clock-slow-hook (lambda (_) (setq slow t)) nil t)
+     (neomoon-clock-register 'a (lambda (_) t))
+     (neomoon-clock-tick)
+     (should (= 1 neomoon-clock--level))
+     (should (= 15.0 (neomoon-clock-fps)))
+     (neomoon-clock-tick)
+     (should (= 2 neomoon-clock--level))
+     (should-not slow)
+     (neomoon-clock-tick)
+     (should slow))))
+
+(ert-deftest neomoon-clock-snap-passed-at-level-two ()
+  (neomoon-clock-test--with
+   (let (seen)
+     (setq neomoon-clock--level 2)
+     (neomoon-clock-register 'a (lambda (snap) (push snap seen) nil))
+     (neomoon-clock-tick)
+     (should (equal seen '(t))))))
+
+(ert-deftest neomoon-clock-pauses-hidden-and-unfocused ()
+  (neomoon-clock-test--with
+   (let ((now 0.0) (vis t))
+     (let ((neomoon-clock-time-function (lambda () now))
+           (neomoon-clock-visible-function (lambda () vis))
+           (neomoon-clock-focused-function (lambda () nil)))
+       (neomoon-clock-register 'a (lambda (_) t))
+       (should (= 1 (neomoon-clock-timers)))
+       (setq now 31.0)
+       (neomoon-clock-tick)
+       (should (= 0 (neomoon-clock-timers)))
+       (setq now 0.0 neomoon-clock--unfocused-since nil vis nil)
+       (neomoon-clock-dirty)
+       (should (= 0 (neomoon-clock-timers)))))))
+
+(ert-deftest neomoon-clock-slow-clients-slow-the-timer ()
+  (neomoon-clock-test--with
+   (neomoon-clock-register 'a (lambda (_) t) 5)
+   (should (= 5 (timer--repeat-delay neomoon-clock--timer)))
+   (neomoon-clock-register 'b (lambda (_) t))
+   (should (< (timer--repeat-delay neomoon-clock--timer) 0.1))))
+
+(ert-deftest neomoon-clock-idle-client-does-not-hold-full-rate ()
+  (neomoon-clock-test--with
+   (neomoon-clock-register 'slow (lambda (_) t) 1)
+   (neomoon-clock-register 'idle (lambda (_) nil))
+   (should (= (/ 1.0 30) (neomoon-clock--period)))
+   (neomoon-clock-tick)
+   (should (= 1 (neomoon-clock--period)))
+   (should (= 1 neomoon-clock--running-period))
+   (neomoon-clock-dirty 'idle)
+   (should (= (/ 1.0 30) (neomoon-clock--period)))))
+
+(ert-deftest neomoon-clock-times-each-client ()
+  "With a timing function set, every client's tick is reported with its own ID."
+  (neomoon-clock-test--with
+   (let* (seen (neomoon-clock-client-timing-function (lambda (id start) (push (cons id (numberp start)) seen))))
+     (neomoon-clock-register 'a (lambda (_) t))
+     (neomoon-clock-register 'b (lambda (_) nil))
+     (neomoon-clock-tick)
+     (should (equal '((a . t) (b . t)) (sort seen (lambda (x y) (string< (car x) (car y)))))))))
+
+(ert-deftest neomoon-clock-period-client-skips-faster-frames ()
+  (neomoon-clock-test--with
+   (let* ((neomoon-clock--called nil) (slow 0) (fast 0) (now 0.0)
+         (neomoon-clock-time-function (lambda () now)))
+     (neomoon-clock-register 'slow (lambda (_) (cl-incf slow) t) 1.0)
+     (neomoon-clock-register 'fast (lambda (_) (cl-incf fast) t) 0.1)
+     (setq neomoon-clock--active '(slow fast))
+     (dotimes (_ 12) (neomoon-clock-tick) (setq now (+ now 0.1)))
+     (should (> fast slow))
+     (should (<= slow 3))
+     (should (= 12 (cdr (gethash 'fast neomoon-clock--costs)))))))

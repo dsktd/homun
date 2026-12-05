@@ -1,0 +1,32 @@
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+Fix the wrapper warning
+second line of prompt
+
+⟦text a2/0 open⟧
+Manager  22:51
+Looking at the wrapper.
+
+⟦tool toolu_bash closed⟧
+ $ ls /tmp/example   # List example files ✓ 2 lines
+⟦tool toolu_read closed⟧
+📄 notes.txt  lines 1–50 ✓ 50 lines
+⟦note h1 closed⟧
+Hand-off: from a83289aa
+⟦system s1 closed⟧
+System: compact_boundary  compacted (auto): 1k
+⟦summary c1 closed⟧
+Summary: compacted context
+
+⟦turn u2 open⟧
+You  23:00
+Second prompt
+
+⟦text a5/0 open⟧
+Manager  23:00
+Second answer.
+
+⟦tool toolu_late closed⟧
+🔍 needle  in /tmp ⏹ interrupted

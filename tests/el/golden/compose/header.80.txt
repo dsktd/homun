@@ -1,0 +1,4 @@
+unknown:  → …
+listening:  → 🐙 Tally
+offline:  → Tally (offline)
+nobody:  → nobody listening

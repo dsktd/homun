@@ -1,0 +1,57 @@
+#!/usr/bin/env nu
+# Call Neomoon's Emacs through its API: neom-emacs [--target live|dev] <object> <verb> [key value]...
+# An agent (a session another session started) talks to the dev slot (the Neomacs that is not
+# active) by default, the manager's own session and scripts to the active one; `live reload` on
+# live goes through the dev slot first.
+# `neom-emacs help` (or `api`) lists the entries, `neom-emacs <object> help` one object's.
+# Sends the constant form (homun-rpc) with the call as arguments (container/emacs/neomoon-api.el),
+# so nothing you type is evaluated. Exit: 0 ok, 1 failed, 2 no server, 3 unknown entry,
+# 4 invalid arguments, 5 timeout, 6 Neomoon still starting.
+
+const ROOT = path self | path expand | path dirname | path dirname
+use ($ROOT | path join lib emacs-rpc.nu) rpc
+
+def call [words: list<string>]: nothing -> int {
+    let r = rpc $words
+    if $r.code == 0 { print $r.body } else { print -e $"homun-emacs: ($r.body)" }
+    $r.code
+}
+
+def main [
+    --target: string  # live (the active slot) or dev (the other one); default: dev for an agent, live for the manager and scripts
+    --slot: string  # the Neomacs slot, a or b: the same as --target for whichever of live and dev that slot is now
+    ...words: string
+] {
+    let target = if $slot == null { $target } else {
+        if $slot not-in [a b] { print -e $"neom-emacs: --slot is a or b, not ($slot)"; exit 4 }
+        let dirs = {claude-neomacs: a, claude-neomacs-b: b}
+        let services = ($env.HOME | path join claude .services editor)
+        let named = [live dev] | each {|l|
+            let name = (try { $services | path join (if $l == live { "active" } else { "dev" }) | path expand | path basename } catch { "" })
+            {link: $l, slot: ($dirs | get -o $name)}
+        } | where slot == $slot
+        if ($named | is-empty) { print -e $"neom-emacs: slot ($slot) is neither the active nor the dev slot"; exit 4 }
+        $named.0.link
+    }
+    let words = match $words {
+        [] | ["help"] | ["api"] => ["api" "list"]
+        [$object "help"] => ["api" "list" "object" $object]
+        _ => $words
+    }
+    if $target != null and $target not-in [live dev] {
+        print -e $"neom-emacs: --target is live or dev, not ($target)"
+        exit 4
+    }
+    # A dev call passes the slot guard first, also here: an older pinned rpc router sends it to live
+    let target_env = $env.NEOMOON_EMACS_TARGET? | default ""
+    let dev = $target == "dev" or ($target == null and ($target_env == "dev" or ($target_env == "" and ($env.CLAUDE_CODE_CHILD_SESSION? | default "") != "")))
+    if $dev {
+        let check = ^python3 -I ($ROOT | path join container channels homun servers emacs.py) dev-check | complete
+        if $check.exit_code != 0 {
+            print -e $"neom-emacs: ($check.stderr | str trim)"
+            exit (if ($check.stderr | str starts-with "noserver") { 2 } else { 1 })
+        }
+    }
+    # `live reload` on live goes through the dev slot first (the rpc module of the daemon)
+    exit (if $target == null { call $words } else { with-env {NEOMOON_EMACS_TARGET: $target} { call $words } })
+}

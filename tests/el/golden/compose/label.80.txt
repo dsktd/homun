@@ -1,0 +1,6 @@
+no bus: 
+reader, idle:   bus
+queued and sending:   bus  ◌ 2 queued  … 1 sending
+no reader, paused:   bus: no reader  paused
+bus failed:   bus  ✗ 3 failed
+message failed:   ✗ not sent: no channel

@@ -1,0 +1,33 @@
+{
+ "session/manager": {
+  "session": {"v": 1, "id": "s-manager", "role": "manager", "backend": "claude", "mode": "headless", "model": "claude-opus-5-5", "cwd": "/w", "state": "running", "started": 1796359500},
+  "turns": [{"id": "t1", "n": 1, "state": "running", "started": 1796395000, "ended": null, "usage": null}],
+  "blocks": [
+   {"id": "u1", "turn": "t1", "type": "user", "text": "Build step 5", "device": "host", "state": "closed"},
+   {"id": "m1:0", "turn": "t1", "type": "text", "text": "Starting two implementers.", "state": "closed"},
+   {"id": "m2:0", "turn": "t1", "type": "tool_use", "tool": "Agent", "use_id": "toolu_a", "state": "closed", "started": 1796395380,
+    "input": {"description": "neomoon-next step 5: sources + board", "subagent_type": "implementer", "model": "sonnet-5.5", "prompt": "Build step 5 of the plan: sources, board and detail.\nSecond line."}},
+   {"id": "m2:1", "turn": "t1", "type": "tool_use", "tool": "Agent", "use_id": "toolu_b", "state": "closed", "started": 1796395380,
+    "input": {"description": "neomoon-next step 4: input", "subagent_type": "implementer", "model": "sonnet-5.5", "prompt": "Build step 4."}},
+   {"id": "m2:2", "turn": "t1", "type": "tool_use", "tool": "Agent", "use_id": "toolu_c", "state": "closed", "started": 1796390000,
+    "input": {"description": "Audit stage 2", "subagent_type": "auditor", "prompt": "Audit it."}},
+   {"id": "r1", "turn": "t1", "type": "tool_result", "tool_use": "toolu_c", "ok": true, "text": "Report: two findings, both fixed.", "state": "closed"},
+   {"id": "a1:0", "turn": "t1", "agent": "toolu_a", "type": "tool_use", "tool": "Bash", "use_id": "tu1", "state": "closed", "started": 1796395400, "input": {"command": "ls"}},
+   {"id": "a1:1", "turn": "t1", "agent": "toolu_a", "type": "text", "text": "Reading the plan.", "state": "closed"},
+   {"id": "a2:0", "turn": "t1", "agent": "toolu_b", "type": "tool_use", "tool": "Edit", "use_id": "tu2", "state": "closed", "started": 1796395400, "input": {"file_path": "/w/x.el"}},
+   {"id": "a2:1", "turn": "t1", "agent": "toolu_b", "type": "tool_result", "tool_use": "tu2", "ok": true, "text": "done", "state": "closed"}
+  ],
+  "stream": {}, "permissions": [], "todos": [],
+  "agents": [
+   {"id": "toolu_a", "parent_block": "m2:0", "type": "implementer", "state": "running", "task_id": ""},
+   {"id": "toolu_b", "parent_block": "m2:1", "type": "implementer", "state": "running", "task_id": ""},
+   {"id": "toolu_c", "parent_block": "m2:2", "type": "auditor", "state": "done", "task_id": ""}
+  ],
+  "usage": {"context_tokens": 360000, "cost_usd": 1.5, "rate_limits": {}, "at": 1796395500}
+ },
+ "session/mechanic": {
+  "session": {"v": 1, "id": "s-mechanic", "role": "mechanic", "backend": "claude", "mode": "headless", "model": "", "cwd": "/w", "state": "idle", "started": 1796092000},
+  "turns": [], "blocks": [], "stream": {}, "permissions": [], "todos": [], "agents": [],
+  "usage": {"context_tokens": 0, "cost_usd": 0, "rate_limits": {}, "at": 0}
+ }
+}

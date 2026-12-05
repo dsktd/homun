@@ -1,0 +1,108 @@
+{
+  "session": {
+    "v": 1,
+    "id": "s1",
+    "role": "manager",
+    "backend": "claude",
+    "mode": "headless",
+    "model": "m",
+    "cwd": "/w",
+    "state": "idle",
+    "started": 1.0,
+    "epoch": "e1"
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "n": 1,
+      "state": "done",
+      "started": 2.0,
+      "ended": 10.0,
+      "usage": null
+    }
+  ],
+  "blocks": [
+    {
+      "id": "u0",
+      "turn": "t1",
+      "type": "user",
+      "text": "rm",
+      "device": "host",
+      "state": "closed",
+      "text_fallback": "rm"
+    },
+    {
+      "id": "m1:0",
+      "turn": "t1",
+      "type": "tool_use",
+      "use_id": "tu1",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -rf x"
+      },
+      "started": 3.0,
+      "state": "closed",
+      "text_fallback": "[Bash] rm -rf x"
+    },
+    {
+      "id": "r:tu1",
+      "turn": "t1",
+      "type": "tool_result",
+      "tool_use": "tu1",
+      "ok": false,
+      "text": "denied",
+      "truncated": false,
+      "state": "closed",
+      "text_fallback": "error denied"
+    }
+  ],
+  "stream": {
+    "message": "",
+    "block": "",
+    "text_tail": "",
+    "tool": "",
+    "input_partial": "",
+    "at": 0.0
+  },
+  "permissions": [
+    {
+      "id": "p1",
+      "block": "tu1",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -rf x"
+      },
+      "state": "denied",
+      "by": "phone",
+      "at": 5.0
+    },
+    {
+      "id": "p2",
+      "block": "tu2",
+      "tool": "Bash",
+      "input": {
+        "command": "ls"
+      },
+      "state": "allowed",
+      "by": "host",
+      "at": 8.0
+    },
+    {
+      "id": "p3",
+      "block": "tu3",
+      "tool": "Read",
+      "input": {},
+      "state": "expired",
+      "by": "",
+      "at": 9.0
+    }
+  ],
+  "todos": [],
+  "agents": [],
+  "usage": {
+    "context_tokens": 0,
+    "cost_usd": 0.0,
+    "rate_limits": {},
+    "at": 10.0
+  }
+}

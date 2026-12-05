@@ -1,0 +1,69 @@
+--- pending
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Pick one for me
+
+⟦tool toolu_t1 closed⟧
+ $ ls   # List ⏹ interrupted
+
+⟦text a1/0 open⟧
+Manager  22:51
+Rebuild?  Yes   or  No
+Volume  ▅         90%    ➤  send
+
+⟦outbox o1 open⟧
+You  19:16 ⠋
+ship it
+--- sent
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Pick one for me
+
+⟦tool toolu_t1 closed⟧
+ $ ls   # List ⏹ interrupted
+
+⟦text a1/0 open⟧
+Manager  22:51
+Rebuild?  Yes   or  No
+Volume  ▅         90%    ➤  send
+
+⟦outbox o1 open⟧
+You  19:16 ✓
+ship it
+--- failed
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Pick one for me
+
+⟦tool toolu_t1 closed⟧
+ $ ls   # List ⏹ interrupted
+
+⟦text a1/0 open⟧
+Manager  22:51
+Rebuild?  Yes   or  No
+Volume  ▅         90%    ➤  send
+
+⟦outbox o1 open⟧
+You  19:16 ✗
+ship it
+✗ no channel  ([retry], [drop])
+--- seen
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Pick one for me
+
+⟦tool toolu_t1 closed⟧
+ $ ls   # List ⏹ interrupted
+
+⟦text a1/0 open⟧
+Manager  22:51
+Rebuild?  Yes   or  No
+Volume  ▅         90%    ➤  send

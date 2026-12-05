@@ -1,0 +1,10 @@
+{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/w","at":1}
+{"type":"shim_user","text":"c","device":"host","at":2}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1"}},"at":3}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"at":3}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"half"}},"at":4}
+{"type":"shim_restart","epoch":"e2","at":5}
+{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/w","at":6}
+{"type":"shim_user","text":"again","device":"host","at":7}
+{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"whole"}]},"at":8}
+{"type":"result","subtype":"success","at":9}

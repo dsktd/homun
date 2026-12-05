@@ -1,0 +1,13 @@
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_A"}}}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"x"}}}
+{"type":"assistant","message":{"id":"msg_A","content":[{"type":"thinking","thinking":"x"}]}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0}}
+{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Edit","input":{},"caller":""}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"x"}}}
+{"type":"assistant","message":{"id":"msg_A","content":[{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"command":"x"}}]}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":1}}
+{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_2","name":"Bash","input":{},"caller":""}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"x"}}}
+{"type":"assistant","message":{"id":"msg_A","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"x"}}]}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":2}}

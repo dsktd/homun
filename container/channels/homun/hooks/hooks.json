@@ -1,0 +1,46 @@
+{
+  "description": "Tells every session and subagent at its start whether permission prompts are auto-denied; runs the coach's brief check and run log for the mechanic's subagents (the manager's are in managed-settings.json)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/auto-deny-context.sh\""
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/auto-deny-context.sh\""
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /opt/homun/coach-hook brief mechanic || true"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I /opt/homun/coach-hook run mechanic || true"
+          }
+        ]
+      }
+    ]
+  }
+}

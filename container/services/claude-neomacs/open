@@ -1,0 +1,7 @@
+#!/bin/sh
+# Open a Neomoon frame in Neomacs (the layout: transcript, compose, stage, board) on the host's Wayland display.
+# neomacsclient has no -c or -F (its --help lists neither; with them it falls back to a tty frame),
+# so the frame is made by the daemon itself.
+d=$(cd "$(dirname "$0")" && pwd)
+export XDG_RUNTIME_DIR="$d/state/run" WAYLAND_DISPLAY=/run/claude-wayland.d/wayland-0
+exec "$(dirname "$(cat "$d/bin")")/neomacsclient" -s "$d/socket" -n -e '(let ((f (make-frame-on-display "/run/claude-wayland.d/wayland-0" (quote ((name . "Homun Neomacs") (title . "Homun Neomacs")))))) (select-frame-set-input-focus f) (require (quote claude-transcript)) (claude-frame-start))'

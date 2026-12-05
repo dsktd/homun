@@ -1,0 +1,91 @@
+{
+  "session": {
+    "v": 1,
+    "id": "s1",
+    "role": "manager",
+    "backend": "claude",
+    "mode": "headless",
+    "model": "m",
+    "cwd": "/w",
+    "state": "idle",
+    "started": 1.0,
+    "epoch": "e1"
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "n": 1,
+      "state": "done",
+      "started": 2.0,
+      "ended": 8.0,
+      "usage": null
+    }
+  ],
+  "blocks": [
+    {
+      "id": "u0",
+      "turn": "t1",
+      "type": "user",
+      "text": "list",
+      "device": "phone",
+      "state": "closed",
+      "text_fallback": "list"
+    },
+    {
+      "id": "m1:0",
+      "turn": "t1",
+      "type": "tool_use",
+      "use_id": "tu1",
+      "tool": "Bash",
+      "input": {
+        "command": "ls"
+      },
+      "started": 3.0,
+      "state": "closed",
+      "text_fallback": "[Bash] ls"
+    },
+    {
+      "id": "r:tu1",
+      "turn": "t1",
+      "type": "tool_result",
+      "tool_use": "tu1",
+      "ok": true,
+      "text": "a\nb",
+      "truncated": false,
+      "state": "closed",
+      "text_fallback": "ok a\nb"
+    },
+    {
+      "id": "m2:0",
+      "turn": "t1",
+      "type": "text",
+      "text": "two files",
+      "state": "closed",
+      "text_fallback": "two files"
+    }
+  ],
+  "stream": {
+    "message": "",
+    "block": "",
+    "text_tail": "",
+    "tool": "",
+    "input_partial": "",
+    "at": 0.0
+  },
+  "permissions": [],
+  "todos": [
+    {
+      "id": "x1",
+      "text": "build",
+      "state": "completed",
+      "first_seen": 6.0
+    }
+  ],
+  "agents": [],
+  "usage": {
+    "context_tokens": 5,
+    "cost_usd": 0.02,
+    "rate_limits": {},
+    "at": 8.0
+  }
+}

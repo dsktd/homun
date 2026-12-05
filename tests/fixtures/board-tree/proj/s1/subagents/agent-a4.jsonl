@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-12-02T08:00:00Z","message":{"role":"user","content":"research"}}
+{"type":"assistant","timestamp":"2026-12-02T08:10:00Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"found"}]}}

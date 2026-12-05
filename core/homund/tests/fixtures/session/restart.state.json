@@ -1,0 +1,93 @@
+{
+  "session": {
+    "v": 1,
+    "id": "s1",
+    "role": "manager",
+    "backend": "claude",
+    "mode": "headless",
+    "model": "m",
+    "cwd": "/w",
+    "state": "idle",
+    "started": 6.0,
+    "epoch": "e2"
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "n": 1,
+      "state": "interrupted",
+      "started": 2.0,
+      "ended": 5.0,
+      "usage": null
+    },
+    {
+      "id": "t2",
+      "n": 2,
+      "state": "done",
+      "started": 5.0,
+      "ended": 9.0,
+      "usage": null
+    }
+  ],
+  "blocks": [
+    {
+      "id": "u0",
+      "turn": "t1",
+      "type": "user",
+      "text": "c",
+      "device": "host",
+      "state": "closed",
+      "text_fallback": "c"
+    },
+    {
+      "id": "m1:0",
+      "turn": "t1",
+      "type": "text",
+      "text": "half",
+      "state": "closed",
+      "text_fallback": "half"
+    },
+    {
+      "id": "n2",
+      "turn": "t2",
+      "type": "note",
+      "text": "Session restarted",
+      "state": "closed",
+      "text_fallback": "Session restarted"
+    },
+    {
+      "id": "u3",
+      "turn": "t2",
+      "type": "user",
+      "text": "again",
+      "device": "host",
+      "state": "closed",
+      "text_fallback": "again"
+    },
+    {
+      "id": "m3:0",
+      "turn": "t2",
+      "type": "text",
+      "text": "whole",
+      "state": "closed",
+      "text_fallback": "whole"
+    }
+  ],
+  "stream": {
+    "message": "",
+    "block": "",
+    "text_tail": "",
+    "tool": "",
+    "input_partial": "",
+    "at": 0.0
+  },
+  "permissions": [],
+  "todos": [],
+  "agents": [],
+  "usage": {
+    "context_tokens": 0,
+    "cost_usd": 0.0,
+    "rate_limits": {},
+    "at": 9.0
+  }
+}

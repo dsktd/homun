@@ -1,0 +1,8 @@
+{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/w","at":1}
+{"type":"shim_user","text":"a","device":"host","at":2}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"x"}]},"at":3}
+{"type":"result","subtype":"success","at":4}
+{"type":"system","subtype":"compact_boundary","at":5}
+{"type":"shim_user","text":"b","device":"host","at":6}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"y"}]},"at":7}
+{"type":"result","subtype":"success","at":8}

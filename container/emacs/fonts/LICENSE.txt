@@ -1,0 +1,9 @@
+NeomoonSymbols.ttf is a subset of Noto Sans Symbols 2 (Copyright 2022 The Noto Project
+Authors, https://github.com/notofonts/symbols), converted from CFF to TrueType outlines by
+make-symbol-font.py and renamed "Neomoon Symbols".  It is licensed under the SIL Open Font
+License, Version 1.1: https://openfontlicense.org
+The font is not sold on its own; this notice travels with it.
+
+NotoEmoji.ttf is Noto Emoji (monochrome, TrueType outlines), Copyright 2013 Google Inc. and The
+Noto Project Authors, https://github.com/googlefonts/noto-emoji, unmodified, from nixpkgs
+noto-fonts-monochrome-emoji. It is licensed under the SIL Open Font License, Version 1.1.
