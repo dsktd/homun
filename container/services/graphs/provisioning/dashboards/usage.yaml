@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  # One Grafana folder per subdirectory of dashboards/ (Cockpit, Agents, Usage)
+  - name: usage
+    type: file
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: ${GRAPHS_DASHBOARDS}
+      foldersFromFilesStructure: true

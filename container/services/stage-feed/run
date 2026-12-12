@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+# stage-feed: publishes usage, running agents, build progress and the budget governor's state as
+# stage topics for scene widgets (`:bind "stage.usage.7d"`), only on change, every 5 s at most
+# (feed.py). No port.
+set -u
+cd "$(dirname "$0")" || exit
+exec python3 -I ./feed.py loop

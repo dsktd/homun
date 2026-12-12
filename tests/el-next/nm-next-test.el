@@ -1,0 +1,45 @@
+;;; nm-next-test.el --- Next lists the queue; the board shows the schedule's trains -*- lexical-binding: t -*-
+
+(require 'ert)
+(require 'cl-lib)
+(require 'nm-next)
+(require 'nm-test-util)
+
+(defmacro nm-next-test--with (&rest body)
+  "Run BODY on a fresh replica holding two queued entries; `ran' collects tracker calls."
+  (declare (indent 0))
+  `(let* ((nm-root (make-temp-file "nm-next" t)) (nm-state--docs (make-hash-table :test #'equal))
+          (nm-state--dirty nil) (nm-state--subs nil) (nm-view--live nil) (nm-board-roles nil)
+          (ran nil) (nm-queue-runner (lambda (argv done) (push (cdr argv) ran) (funcall done 0 ""))))
+     (nm-state-load "queue" '(((id . "7") (title . "First") (agent . "implementer") (model . "opus") (go . t))
+                              ((id . "9") (title . "Second") (owner . "mechanic"))))
+     (unwind-protect (progn ,@body)
+       (mapc (lambda (b) (when (buffer-live-p b) (kill-buffer b))) nm-view--live)
+       (delete-directory nm-root t))))
+
+(ert-deftest nm-next-lists-entries-and-takes-the-queue-keys ()
+  (nm-next-test--with
+    (with-current-buffer (nm-view-open 'next)
+      (let ((text (substring-no-properties (buffer-string))))
+        (should (string-match-p "#7 +manager +go implementer opus · First" text))
+        (should (string-match-p "#9 +mechanic +Second" text)))
+      (goto-char (nm-view-pos "9"))
+      (nm-next-key "M-k") (nm-next-key "S")
+      (should (equal (reverse ran) '(("move" "9" "up") ("go" "9"))))
+      (should-error (nm-next-key "z") :type 'user-error))))
+
+(ert-deftest nm-board-shows-the-schedule-and-who-waits ()
+  (nm-next-test--with
+    (nm-state-load "trains" '((trains . (((id . "r1") (name . "Done one") (state . "released") (eta . ""))
+                                         ((id . "r2") (name . "Now") (state . "open") (eta . "21:00"))))
+                              (plan . ((\7 . ((must . t) (order . 1))) (\8 . ((must . t) (order . 2)))))))
+    (nm-state-load "tracker" '(((id . "6") (state . "DONE") (title . "x") (tags . ("fix")) (milestone . "r1"))
+                               ((id . "7") (state . "DONE") (title . "Fix it") (tags . ("fix")) (milestone . "r2"))
+                               ((id . "8") (state . "DOING") (title . "Add it") (tags . ("feat")) (milestone . "Now"))))
+    (nm-state-load "tasks" '(((id . "a") (kind . "agent") (state . "running") (item . 8) (started . 1))))
+    (nm-state-load "session/manager" '((permissions . (((id . "p") (state . "asked"))))))
+    (let ((rows (nm-board--trains)))
+      (should (equal (mapcar (lambda (r) (plist-get r :label)) rows)
+                     '("TRAINS" "● Now  21:00  1/2 must" "#7 Fix it" "#8 Add it" "✓ Done one    0/0 must"))))
+    (let ((nm-board-roles '("manager")))
+      (should (string-match-p "wait input" (plist-get (nth 1 (nm-board-rows)) :latest))))))

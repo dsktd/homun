@@ -1,0 +1,15 @@
+# askd, the verifier of permission asks (docs/ask-sign.md): the permission hook in the manager's
+# container asks it for an ask, the host signer answers, and an allow is only ever its verdict.
+# It listens in a runtime directory of its own, which the launcher mounts read-only into that
+# container next to its state. `neom host systemd add allow` fills in @ASKD@ (neomoon-askd).
+[Unit]
+Description=Neomoon's askd: the verifier of permission asks
+
+[Service]
+Environment=NEOMOON_ASK_STATE=%h/.local/state/neomoon/ask
+ExecStart=@ASKD@ %t/neomoon-ask/ask.sock
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

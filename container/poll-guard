@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""PreToolUse hook for Bash: refuse a foreground wait.
+
+The playbook says anything that may take over a minute runs with run_in_background and the
+caller waits for its completion notification. Briefs repeating that did not stop subagents from
+polling builds in the foreground, so this hook enforces it: a foreground Bash call that follows a
+file (tail -f, watch), sleeps 10 s or more, or loops around a sleep is denied with the way to do
+it instead. A short sleep (a retry pause under 10 s) and every background call pass.
+"""
+
+import json
+import re
+import sys
+
+LIMIT = 10  # seconds a single foreground sleep may take
+
+FOLLOW = re.compile(r"(?:^|[\s;&|(])(?:tail(?:\s[^;&|]*?)?\s(?:-[a-zA-Z]*[fF]|--follow)\b|watch\s)")
+SLEEP = re.compile(r"(?:^|[\s;&|(])sleep\s+(\d+(?:\.\d+)?)([smhd]?)\b")
+LOOP = re.compile(r"(?:^|[\s;&|(])(?:while|until)\s")
+UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+INSTEAD = (
+    "Foreground waits are refused (playbook, Waiting): start the command with "
+    "run_in_background and its output to a file, then end your turn or do other work; "
+    "the completion notification wakes you. Do not poll it with sleep, tail -f or a loop."
+)
+
+
+def why(command):
+    """The reason COMMAND is a foreground wait, or None."""
+    if FOLLOW.search(command):
+        return "it follows output (tail -f / watch)"
+    sleeps = [float(n) * UNIT[u] for n, u in SLEEP.findall(command)]
+    if sleeps and LOOP.search(command):
+        return "it loops around a sleep"
+    if any(s >= LIMIT for s in sleeps):
+        return f"it sleeps {int(max(sleeps))} s"
+    return None
+
+
+def main():
+    try:
+        event = json.load(sys.stdin)
+    except (OSError, ValueError):
+        return
+    if event.get("tool_name") != "Bash":
+        return
+    tool_input = event.get("tool_input") or {}
+    if tool_input.get("run_in_background"):
+        return
+    reason = why(str(tool_input.get("command") or ""))
+    if reason is None:
+        return
+    json.dump(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": f"Refused: {reason}. {INSTEAD}",
+            }
+        },
+        sys.stdout,
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,47 @@
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Show the scene
+
+⟦text a1/0 open⟧
+session  22:51
+Look:
+
+
+▎ Demo
+one
+
+Done.
+--- followed
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Show the scene
+
+⟦text a1/0 open⟧
+session  22:51
+Look:
+
+
+▎ Demo
+two
+
+Done.
+--- drawn again
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+Show the scene
+
+⟦text a1/0 open⟧
+session  22:51
+Look:
+
+
+▎ Demo
+two
+
+Done.

@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""The mechanic's takeover of the manager's standing duties during an outage, and the handback
+(design/mechanic-takeover/DESIGN.md in the user's design tree). No model, stdlib only.
+
+takeover tick       one detection pass (the mechanic's watch runs it every pass): prints at most one
+                    JSON line {"alarm","msg"} for the watch to post, and keeps <dir>/takeover.json.
+                      - no takeover and the manager confirmed down: its heartbeat older than
+                        $MECHANIC_TAKEOVER_SECONDS (1200) or missing, no update running (newest
+                        update-*.log under 15 min, or state `running <ts>` under 20 min), no boot
+                        in the last 5 min: starts one and prints a `takeover` alarm;
+                      - a takeover and a heartbeat newer than its start and under 10 min old: the
+                        manager is back: prints one `handback` alarm; if the takeover is still open
+                        $MECHANIC_HANDBACK_GRACE (900) s later, hands back by itself.
+                    Stuck signal (no takeover, an alarm only): the manager's busy count (manager/busy,
+                    what claude-busy counts) is above 0, its stream (manager/stream/stream.jsonl) has not
+                    grown, and the user's bus line to it has had no line back, all for
+                    $MECHANIC_STUCK_SECONDS (1800): one `takeover-suspect` alarm per unanswered line.
+takeover status     the state as JSON ({} when none); exit 1 when no takeover is open
+takeover brief      the manager's open state as text: running agents (tasks/links.jsonl), open task
+                    records (tasks/records), open session todos, pending questions (ask/pending) and,
+                    only during a takeover, the user's bus lines to the manager since it began
+takeover handback "<note>"
+                    ends the takeover: writes <dir>/handbacks/<UTC>.md (the note and the brief), sends
+                    the manager a `handback` bus line and the user a plain one, releases the repair
+                    lease if the mechanic holds it ($MECHANIC_LEASE_CMD, else bin/neom-lease), and
+                    moves takeover.json to takeover.last.json. Exit 1 when no takeover is open.
+
+<dir> is ${MECHANIC_DIR:-~/claude/.services/mechanic}; the manager's files are in ${MANAGER_DIR:-
+<services>/manager}, the update's in ${UPDATE_DIR:-<services>/update}. Text read here is data.
+"""
+
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime
+
+FRESH, BOOT_QUIET, LOG_QUIET, RUN_QUIET = 600, 300, 900, 1200
+
+
+def mdir():
+    return os.environ.get("MECHANIC_DIR") or os.path.expanduser(
+        "~/claude/.services/mechanic"
+    )
+
+
+def services():
+    return os.path.dirname(os.path.abspath(mdir()))
+
+
+def manager_dir():
+    return os.environ.get("MANAGER_DIR") or os.path.join(services(), "manager")
+
+
+def update_dir():
+    return os.environ.get("UPDATE_DIR") or os.path.join(services(), "update")
+
+
+def mtime(path):
+    try:
+        return int(os.stat(path).st_mtime)
+    except OSError:
+        return None
+
+
+def state_path():
+    return os.path.join(mdir(), "takeover.json")
+
+
+def load(path, default=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data):
+    tmp = f"{path}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def updating(now):
+    logs = [mtime(p) for p in glob.glob(os.path.join(update_dir(), "update-*.log"))]
+    if any(m is not None and now - m < LOG_QUIET for m in logs):
+        return True
+    try:
+        with open(os.path.join(update_dir(), "state")) as f:
+            word, ts = (f.read().split() + ["", ""])[:2]
+        return word == "running" and ts.isdigit() and now - int(ts) < RUN_QUIET
+    except OSError:
+        return False
+
+
+def confirmed_down(now):
+    """None when the manager is not confirmed down, else the reason."""
+    limit = int(os.environ.get("MECHANIC_TAKEOVER_SECONDS", "1200"))
+    beat = mtime(os.path.join(manager_dir(), "heartbeat"))
+    if beat is not None and now - beat <= limit:
+        return None
+    boot = mtime(os.path.join(manager_dir(), "boot"))
+    if (boot is not None and now - boot < BOOT_QUIET) or updating(now):
+        return None
+    return "no heartbeat file" if beat is None else f"heartbeat {now - beat}s old"
+
+
+def last_ts(rows, sender):
+    return max((int(r.get("ts", 0)) for r in rows if r.get("from") in sender), default=0)
+
+
+def stuck(now):
+    """The ts of the user's unanswered line when the manager looks hung, else None."""
+    limit = int(os.environ.get("MECHANIC_STUCK_SECONDS", "1800"))
+    try:
+        with open(os.path.join(manager_dir(), "busy")) as f:
+            busy = int(f.read().split()[0]) > 0
+    except (OSError, ValueError, IndexError):
+        busy = False
+    grown = mtime(os.path.join(manager_dir(), "stream", "stream.jsonl"))
+    if not busy or grown is None or now - grown < limit:
+        return None
+    asked = last_ts(jsonl(os.path.join(services(), "bus", "manager", "inbox.jsonl")), ("user", "cal"))
+    answered = last_ts(jsonl(os.path.join(services(), "bus", "user", "inbox.jsonl")), ("manager",))
+    return asked if asked and answered < asked and now - asked >= limit else None
+
+
+def suspect(now):
+    asked = stuck(now)
+    path = os.path.join(mdir(), "stuck.json")
+    if asked is None:
+        if os.path.exists(path):
+            os.remove(path)
+        return None
+    if (load(path) or {}).get("asked") == asked:
+        return None
+    save(path, {"asked": asked, "at": now})
+    return {
+        "alarm": "takeover-suspect",
+        "msg": "takeover-suspect: the manager looks stuck (busy, its stream quiet, the user's line unanswered); "
+        "tell the user plainly and offer the restart (doctor page's held Restart, or `neom`); do not act on their messages",
+    }
+
+
+def tick(now=None):
+    now = now or int(time.time())
+    state = load(state_path())
+    if not state:
+        reason = confirmed_down(now)
+        if reason is None:
+            return suspect(now)
+        save(state_path(), {"since": now, "reason": reason})
+        return {
+            "alarm": "takeover",
+            "msg": f"takeover: the manager is down ({reason}); read `takeover brief`, keep the user "
+            "informed, safe work only, `takeover handback` when it returns",
+        }
+    beat = mtime(os.path.join(manager_dir(), "heartbeat"))
+    if beat is None or beat <= state["since"] or now - beat > FRESH:
+        return None
+    if "back" not in state:
+        state["back"] = now
+        save(state_path(), state)
+        return {
+            "alarm": "handback",
+            "msg": 'handback: the manager is back; run `takeover handback "<what you did, what is open>"`',
+        }
+    if now - state["back"] >= int(os.environ.get("MECHANIC_HANDBACK_GRACE", "900")):
+        handback("automatic: the mechanic did not hand back in time", now)
+    return None
+
+
+def jsonl(path):
+    try:
+        with open(path) as f:
+            lines = f.readlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    return rows
+
+
+def brief(now=None):
+    now = now or int(time.time())
+    state = load(state_path())
+    out = []
+    links = {}
+    for row in jsonl(os.path.join(services(), "tasks", "links.jsonl")):
+        links[row.get("agent")] = row
+    running = [r for r in links.values() if r.get("status") == "running"]
+    out.append(f"running agents ({len(running)}):")
+    out += [f"  {r.get('agent')}  {r.get('desc')}" for r in running]
+    recs = []
+    for p in sorted(glob.glob(os.path.join(services(), "tasks", "records", "*.json"))):
+        r = load(p, {})
+        if isinstance(r, dict) and r.get("status") not in ("done", "failed", "cancelled"):
+            recs.append(f"  {os.path.basename(p)[:-5]}  {r.get('status')}  {r.get('title') or r.get('desc') or ''}")
+    out.append(f"open task records ({len(recs)}):")
+    out += recs
+    todos = []
+    for p in glob.glob(os.path.join(services(), "session-todos", "*.org")):
+        try:
+            with open(p) as f:
+                todos += [f"  {line.strip()}" for line in f if line.lstrip("*").strip().startswith("TODO")]
+        except OSError:
+            pass
+    out.append(f"open session todos ({len(todos)}):")
+    out += todos[:30]
+    qs = []
+    for p in sorted(glob.glob(os.path.join(services(), "ask", "pending", "*.json"))):
+        q = load(p, {})
+        if isinstance(q, dict):
+            qs.append(f"  {q.get('id')}  {str(q.get('text', ''))[:120]}")
+    out.append(f"pending questions for the user ({len(qs)}):")
+    out += qs
+    if state:
+        since = state["since"]
+        lines = [
+            r
+            for r in jsonl(os.path.join(services(), "bus", "manager", "inbox.jsonl"))
+            if r.get("from") in ("user", "cal") and int(r.get("ts", 0)) >= since
+        ]
+        out.append(f"the user's bus lines to the manager since the takeover ({len(lines)}):")
+        out += [f"  {r.get('alarm')}: {str(r.get('msg', ''))[:200]}" for r in lines]
+        # The user's own words (typed messages, widget clicks `[clicked ...]`, `[set ...]`, from the
+        # host and every device) are files bus/manager/user/<device>/<ns>, not inbox.jsonl lines
+        words = []
+        for p in sorted(glob.glob(os.path.join(services(), "bus", "manager", "user", "*", "[0-9]*"))):
+            try:
+                if int(os.path.basename(p)) / 1e9 < since:
+                    continue
+                with open(p) as f:
+                    words.append(f"  {os.path.basename(os.path.dirname(p))}: {f.read(200).strip()}")
+            except (OSError, ValueError):
+                pass
+        out.append(f"the user's own words to the manager since the takeover, all devices ({len(words)}):")
+        out += words
+    else:
+        out.append("no takeover open: the user's messages to the manager are not yours to answer")
+    return "\n".join(out)
+
+
+def send(to, alarm, msg):
+    try:
+        subprocess.run(
+            [os.environ.get("NEOMOON_MSG", "homun-msg"), "send", to, alarm, msg[:500]],
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"takeover: could not send to {to}: {e}", file=sys.stderr)
+
+
+def release_lease():
+    lease = load(os.path.join(mdir(), "lease"))
+    if not (isinstance(lease, dict) and lease.get("holder") == "mechanic"):
+        return "lease not held by the mechanic"
+    here = os.path.dirname(os.path.realpath(__file__))
+    cmd = os.environ.get("MECHANIC_LEASE_CMD") or f"python3 {here}/../../bin/neom-lease"
+    r = subprocess.run([*cmd.split(), "release", "mechanic"], check=False)
+    return "lease released" if r.returncode == 0 else f"lease release failed ({r.returncode})"
+
+
+def handback(note, now=None):
+    now = now or int(time.time())
+    state = load(state_path())
+    if not state:
+        print("takeover: no takeover open", file=sys.stderr)
+        return 1
+    note = " ".join(str(note).split())[:400]
+    lease = release_lease()
+    stamp = datetime.fromtimestamp(now, UTC).strftime("%Y%m%dT%H%M%SZ")
+    os.makedirs(os.path.join(mdir(), "handbacks"), exist_ok=True)
+    path = os.path.join(mdir(), "handbacks", f"{stamp}.md")
+    mins = (now - state["since"]) // 60
+    with open(path, "w") as f:
+        f.write(
+            f"# Handback {stamp}\n\ncovered {mins} min, from {state['since']} ({state['reason']})\n\n"
+            f"{note}\n\n{lease}\n\n## Open state at handback\n\n{brief(now)}\n"
+        )
+    send("manager", "handback", f"handback: the mechanic covered {mins} min; {note}; {lease}; {path}")
+    send("user", "takeover", "The manager is back; the mechanic handed its duties back.")
+    state.update(ended=now, note=note, file=path)
+    save(os.path.join(mdir(), "takeover.last.json"), state)
+    os.remove(state_path())
+    return 0
+
+
+def main(argv):
+    if argv == ["tick"]:
+        alarm = tick()
+        if alarm:
+            print(json.dumps(alarm))
+        return 0
+    if argv == ["status"]:
+        state = load(state_path())
+        print(json.dumps(state or {}))
+        return 0 if state else 1
+    if argv == ["brief"]:
+        print(brief())
+        return 0
+    if len(argv) == 2 and argv[0] == "handback":
+        return handback(argv[1])
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

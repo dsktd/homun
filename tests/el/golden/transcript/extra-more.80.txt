@@ -1,0 +1,25 @@
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+What changed?
+
+⟦text a1/0 open⟧
+session  22:51
+Done:
+- fixed the lock ›
+- next point
+--- opened
+⟦root - open⟧
+session  project
+⟦turn p1 open⟧
+You  22:51
+What changed?
+
+⟦text a1/0 open⟧
+session  22:51
+Done:
+- fixed the lock ⌄
+  It was held across the fetch.
+  Now released first.
+- next point

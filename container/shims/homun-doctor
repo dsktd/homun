@@ -1,0 +1,3 @@
+#!/bin/sh
+# The old name of neomoon-doctor, kept for the callers that still use it
+exec "$(dirname "$0")/neomoon-doctor" "$@"

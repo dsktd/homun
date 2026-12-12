@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"s1","model":"m","cwd":"/w","at":1}
+{"type":"shim_user","text":"go","device":"host","at":2}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu1","name":"Task","input":{"subagent_type":"explore","prompt":"x","run_in_background":true}}]},"at":3}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"Async agent launched"}]}]},"tool_use_result":{"status":"async_launched","agentId":"a7f3","description":"x"},"at":4}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a7f3","description":"x","status":"running"}],"at":5}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a7f3","description":"x","status":"completed"}],"at":6}

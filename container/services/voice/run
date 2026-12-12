@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# voice: answers the Android assistant's questions (requests/<id>.json -> answers/<id>.json)
+# with one warm headless Haiku session that has the Home Assistant MCP. Off unless
+# ~/claude/.services/voice/enabled exists. No PORT.
+set -u
+exec python3 -I "$(dirname "$0")/answerer.py"

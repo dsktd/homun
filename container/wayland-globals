@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""The globals a Wayland socket offers, one interface name per line.
+
+wayland-globals [<socket>]    default /run/claude-wayland.d/wayland-0
+
+Only the registry is read: no surface, no window. The doctor uses it to check that the containers'
+socket is a filtered one (no virtual pointer or keyboard, no screen copy). Exit 1 with one line on
+stderr when the socket does not answer.
+"""
+
+import socket
+import struct
+import sys
+
+SOCKET = "/run/claude-wayland.d/wayland-0"
+DISPLAY, REGISTRY, DONE = 1, 2, 3
+
+
+def request(obj: int, opcode: int, new_id: int) -> bytes:
+    return struct.pack("=IHHI", obj, opcode, 12, new_id)
+
+
+def globals_of(path: str) -> list[str]:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(path)
+        # wl_display.get_registry, then wl_display.sync: its callback ends the list
+        sock.sendall(request(DISPLAY, 1, REGISTRY) + request(DISPLAY, 0, DONE))
+        names, buf = [], b""
+        while True:
+            while len(buf) < 8 or len(buf) < struct.unpack_from("=IHH", buf)[2]:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    raise ConnectionError("the compositor closed the connection")
+                buf += chunk
+            obj, opcode, size = struct.unpack_from("=IHH", buf)
+            body, buf = buf[8:size], buf[size:]
+            if obj == DONE:
+                return names
+            if obj == DISPLAY and opcode == 0:
+                raise ConnectionError("the compositor answered with a protocol error")
+            if obj == REGISTRY and opcode == 0:
+                (length,) = struct.unpack_from("=I", body, 4)
+                names.append(body[8 : 8 + length - 1].decode())
+
+
+def main() -> int:
+    if len(sys.argv) > 2 or sys.argv[1:2] in (["help"], ["--help"], ["-h"]):
+        print(__doc__.strip())
+        return 0 if len(sys.argv) == 2 else 2
+    path = sys.argv[1] if len(sys.argv) == 2 else SOCKET
+    try:
+        names = globals_of(path)
+    except (OSError, struct.error) as err:
+        print(f"wayland-globals: {path}: {err}", file=sys.stderr)
+        return 1
+    print("\n".join(names))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

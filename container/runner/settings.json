@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Read",
+      "Edit(@HOME@/claude/**)",
+      "Write(@HOME@/claude/**)",
+      "Bash"
+    ],
+    "deny": [
+      "Bash(git push*)",
+      "Bash(git remote*)",
+      "Bash(gh *)",
+      "Bash(*ghd*)",
+      "Bash(podman *)",
+      "Edit(@HOME@/claude/.bare/**)",
+      "Edit(@HOME@/claude/_tools/dotfiles/**)",
+      "Edit(@HOME@/claude/*/treebundel/**)",
+      "Edit(@HOME@/claude/dispatch/**)",
+      "Read(@HOME@/claude/.services/proxy/users)",
+      "Read(@HOME@/claude/.services/*/channel-token)",
+      "Read(@HOME@/.config/**)"
+    ]
+  },
+  "model": "sonnet",
+  "effortLevel": "low"
+}

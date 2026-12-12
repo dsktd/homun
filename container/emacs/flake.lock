@@ -1,0 +1,122 @@
+{
+  "nodes": {
+    "doomdir": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1783603851,
+        "narHash": "sha256-PXn0v4NR75U7/FpkaZ9GD6HPepVY5vVT48tMd1tMgdQ=",
+        "owner": "marienz",
+        "repo": "nix-doom-emacs-unstraightened",
+        "rev": "4c63e8a411f815bd2473e5ced94dc4b8bf31d240",
+        "type": "github"
+      },
+      "original": {
+        "owner": "marienz",
+        "ref": "doomdir",
+        "repo": "nix-doom-emacs-unstraightened",
+        "type": "github"
+      }
+    },
+    "doomemacs": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796344406,
+        "narHash": "sha256-L54og8T3cpsLbnA5b+GADKopV/j6+IMCk+Ayp+Y49JM=",
+        "owner": "doomemacs",
+        "repo": "core",
+        "rev": "8f3d0d4b99f0002595f0e99dea68933834c62660",
+        "type": "github"
+      },
+      "original": {
+        "owner": "doomemacs",
+        "repo": "core",
+        "type": "github"
+      }
+    },
+    "doomemacs-modules": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796265934,
+        "narHash": "sha256-S5xT5Cw9pphHyAE1cI2mWt1DoOTjO4Hd+11QR7aakPw=",
+        "owner": "doomemacs",
+        "repo": "modules",
+        "rev": "68a8e81aac8dffbfaedd850fcfa45a6287be3914",
+        "type": "github"
+      },
+      "original": {
+        "owner": "doomemacs",
+        "repo": "modules",
+        "type": "github"
+      }
+    },
+    "emacs-overlay": {
+      "inputs": {
+        "nixpkgs": [
+          "unstraightened"
+        ],
+        "nixpkgs-stable": [
+          "unstraightened"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796726491,
+        "narHash": "sha256-Ayr/nnf2BEqcLpsyCdG1SJH4dNGdkeVISFJ77LOkuUc=",
+        "owner": "nix-community",
+        "repo": "emacs-overlay",
+        "rev": "6bf287d8cb86114756941b9e6eb4a8ab02938bfd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "emacs-overlay",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796307004,
+        "narHash": "sha256-wy405DRaPEGhNwaBtRLZQCSsyqvfelMXIAlUyd0pJ8w=",
+        "rev": "9166c1c574e359658c018c4a8a852ded7e553a18",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1135301.9166c1c574e3/nixexprs.tar.zst"
+      },
+      "original": {
+        "id": "nixpkgs",
+        "type": "indirect"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": [
+          "unstraightened",
+          "nixpkgs"
+        ],
+        "unstraightened": "unstraightened"
+      }
+    },
+    "unstraightened": {
+      "inputs": {
+        "doomdir": "doomdir",
+        "doomemacs": "doomemacs",
+        "doomemacs-modules": "doomemacs-modules",
+        "emacs-overlay": "emacs-overlay",
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1796762080,
+        "narHash": "sha256-kFEA/1paSratJjdBd54ov0VNUk9hDvQoObPQSrIK1NY=",
+        "owner": "marienz",
+        "repo": "nix-doom-emacs-unstraightened",
+        "rev": "9fd5bf18a5f56d35d741783f2908f30ffe6560e3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "marienz",
+        "repo": "nix-doom-emacs-unstraightened",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

@@ -1,0 +1,110 @@
+{
+  "uid": "shares",
+  "title": "Shares: hits",
+  "description": "Hits, visitors (bots excluded, one per address and browser and day) and bot hits of the shared pages and sites, counted from the edge's access log (no addresses kept) into edge/hits.sqlite every 5 min. Days are UTC.",
+  "tags": [
+    "neomoon",
+    "shares"
+  ],
+  "schemaVersion": 39,
+  "editable": false,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-14d",
+    "to": "now"
+  },
+  "refresh": "5m",
+  "timezone": "America/New_York",
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "neomoon"
+      ],
+      "asDropdown": false,
+      "icon": "dashboard",
+      "title": "Dashboards",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Hits, visitors and bots a day",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "shares"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "shares"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "queryText": "select day as time, sum(hits) as hits, sum(visitors) as visitors, sum(bots) as bots from share_hits where day between $__from/1000 - 86400 and $__to/1000 group by day order by day",
+          "rawQueryText": "select day as time, sum(hits) as hits, sum(visitors) as visitors, sum(bots) as bots from share_hits where day between $__from/1000 - 86400 and $__to/1000 group by day order by day"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          },
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Per page in the range",
+      "datasource": {
+        "type": "frser-sqlite-datasource",
+        "uid": "shares"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "frser-sqlite-datasource",
+            "uid": "shares"
+          },
+          "refId": "A",
+          "queryType": "table",
+          "queryText": "select host, page, sum(visitors) as \"unique visitors\", sum(hits) as hits, sum(bots) as bots, date(max(day),'unixepoch') as last_day from share_hits where day between $__from/1000 - 86400 and $__to/1000 group by host, page order by 3 desc, 4 desc",
+          "rawQueryText": "select host, page, sum(visitors) as \"unique visitors\", sum(hits) as hits, sum(bots) as bots, date(max(day),'unixepoch') as last_day from share_hits where day between $__from/1000 - 86400 and $__to/1000 group by host, page order by 3 desc, 4 desc"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "Unique visitors are counted per day (address and browser, hashed with the day) and summed over the range, so one person on two days counts twice."
+    }
+  ]
+}

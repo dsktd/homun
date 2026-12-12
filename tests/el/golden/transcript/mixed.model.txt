@@ -1,0 +1,10 @@
+(prompt "u1") prompt nil
+(text "a2" 0) text (prompt "u1")
+(tool "toolu_bash") tool (prompt "u1")
+(tool "toolu_read") tool (prompt "u1")
+(note "h1") note (prompt "u1")
+(note "s1") note (prompt "u1")
+(note "c1") note (prompt "u1")
+(prompt "u2") prompt nil
+(text "a5" 0) text (prompt "u2")
+(tool "toolu_late") tool (prompt "u2")

@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+''''exec python3 "$0" "$@" # sh runs this line; Python sees a string '''
+"""Shim over `homund busy`. Without a homund it says so and exits 127: the host then reads the
+work as unknown, never as none. A Python file on purpose: callers run it as `python3 <this file>`."""
+
+import os
+import shutil
+import sys
+
+homund = shutil.which(os.environ.get("HOMUND", "homund"))
+if not homund:
+    print("claude-busy: no homund on PATH", file=sys.stderr)
+    sys.exit(127)
+os.execv(homund, [homund, "busy", *sys.argv[1:]])

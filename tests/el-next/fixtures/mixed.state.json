@@ -1,0 +1,177 @@
+{
+ "session": {
+  "v": 1,
+  "id": "session",
+  "role": "manager",
+  "backend": "claude",
+  "mode": "headless",
+  "model": "m",
+  "cwd": "/w/project",
+  "state": "idle",
+  "started": 1.0,
+  "epoch": "e1"
+ },
+ "turns": [
+  {
+   "id": "t1",
+   "n": 1,
+   "state": "done",
+   "started": 1794973882.692,
+   "ended": null,
+   "usage": null
+  },
+  {
+   "id": "t2",
+   "n": 2,
+   "state": "interrupted",
+   "started": 1794974400.0,
+   "ended": null,
+   "usage": null
+  }
+ ],
+ "blocks": [
+  {
+   "id": "u1",
+   "turn": "t1",
+   "type": "user",
+   "text": "Fix the wrapper warning\nsecond line of prompt",
+   "device": "host",
+   "state": "closed",
+   "text_fallback": "Fix the wrapper warning\nsecond line of prompt"
+  },
+  {
+   "id": "m1:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "thinking",
+   "text": "",
+   "text_fallback": ""
+  },
+  {
+   "id": "m1:1",
+   "turn": "t1",
+   "state": "closed",
+   "type": "text",
+   "text": "Looking at the wrapper.",
+   "text_fallback": "Looking at the wrapper."
+  },
+  {
+   "id": "m1:2",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Bash",
+   "input": {
+    "command": "ls /tmp/example",
+    "description": "List example files"
+   },
+   "started": 1794973887.0,
+   "text_fallback": "[Bash]"
+  },
+  {
+   "id": "r:toolu_bash",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_bash",
+   "ok": true,
+   "text": "alpha\nbeta",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "alpha\nbeta"
+  },
+  {
+   "id": "m2:0",
+   "turn": "t1",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Read",
+   "input": {
+    "file_path": "/tmp/example/notes.txt"
+   },
+   "started": 1794973889.0,
+   "text_fallback": "[Read]"
+  },
+  {
+   "id": "r:toolu_read",
+   "turn": "t1",
+   "type": "tool_result",
+   "tool_use": "toolu_read",
+   "ok": true,
+   "text": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50",
+   "truncated": false,
+   "state": "closed",
+   "text_fallback": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50"
+  },
+  {
+   "id": "h1",
+   "turn": "t1",
+   "type": "note",
+   "text": "Another Claude session sent a message:\n<agent-message from=\"a83289aa\">\nredacted hand-back\n</agent-message>",
+   "state": "closed",
+   "text_fallback": "hand-back"
+  },
+  {
+   "id": "s1",
+   "turn": "t1",
+   "type": "note",
+   "text": "Context compacted",
+   "state": "closed",
+   "text_fallback": "Context compacted"
+  },
+  {
+   "id": "c1",
+   "turn": "t1",
+   "type": "note",
+   "text": "Context compacted",
+   "state": "closed",
+   "text_fallback": "Context compacted"
+  },
+  {
+   "id": "u2",
+   "turn": "t2",
+   "type": "user",
+   "text": "Second prompt",
+   "device": "host",
+   "state": "closed",
+   "text_fallback": "Second prompt"
+  },
+  {
+   "id": "m3:0",
+   "turn": "t2",
+   "state": "closed",
+   "type": "text",
+   "text": "Second answer.",
+   "text_fallback": "Second answer."
+  },
+  {
+   "id": "m3:1",
+   "turn": "t2",
+   "state": "closed",
+   "type": "tool_use",
+   "tool": "Grep",
+   "input": {
+    "pattern": "needle",
+    "path": "/tmp"
+   },
+   "started": 1794974405.0,
+   "text_fallback": "[Grep]"
+  }
+ ],
+ "stream": {
+  "message": "",
+  "block": "",
+  "text_tail": "",
+  "tool": "",
+  "input_partial": "",
+  "at": 0.0
+ },
+ "permissions": [],
+ "todos": [],
+ "agents": [],
+ "usage": {
+  "context_tokens": 0,
+  "cost_usd": 0.0,
+  "rate_limits": {},
+  "at": 0.0
+ }
+}

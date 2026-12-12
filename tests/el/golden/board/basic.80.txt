@@ -1,0 +1,7 @@
+
+  All clear · 2 running · w or RET: Work page
+Status  Task
+All agents
+other
+● agent   Fix the gate
+● agent   Write docs

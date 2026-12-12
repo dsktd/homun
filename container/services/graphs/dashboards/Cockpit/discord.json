@@ -1,0 +1,232 @@
+{
+ "uid": "discord",
+ "title": "Discord",
+ "description": "What the Discord cleanroom did: replies by outcome, how fast, and what triggered it (discordstats).",
+ "tags": [
+  "neomoon",
+  "operations"
+ ],
+ "schemaVersion": 39,
+ "editable": false,
+ "graphTooltip": 1,
+ "time": {
+  "from": "now-7d",
+  "to": "now"
+ },
+ "refresh": "1m",
+ "timezone": "America/New_York",
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "neomoon"
+   ],
+   "asDropdown": false,
+   "icon": "dashboard",
+   "title": "Dashboards",
+   "includeVars": false,
+   "keepTime": true,
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "type": "timeseries",
+   "title": "What did the cleanroom do each day?",
+   "description": "Audit events per day (UTC) by outcome: posted, reacted, skip, silent.",
+   "datasource": {
+    "type": "frser-sqlite-datasource",
+    "uid": "discord"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "frser-sqlite-datasource",
+      "uid": "discord"
+     },
+     "refId": "A",
+     "queryText": "select ts/86400*86400 as time, sum(event = 'posted') as posted, sum(event = 'reacted') as reacted, sum(event = 'skip') as skip, sum(event = 'silent') as silent, count(distinct who) as \"unique visitors\" from audit where ts between $__from/1000 and $__to/1000 group by 1 order by 1",
+     "rawQueryText": "select ts/86400*86400 as time, sum(event = 'posted') as posted, sum(event = 'reacted') as reacted, sum(event = 'skip') as skip, sum(event = 'silent') as silent, count(distinct who) as \"unique visitors\" from audit where ts between $__from/1000 and $__to/1000 group by 1 order by 1",
+     "queryType": "time series",
+     "timeColumns": [
+      "time"
+     ]
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 1,
+      "fillOpacity": 85,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "axisSoftMin": 0
+     },
+     "noValue": "no data",
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    },
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "id": 1
+  },
+  {
+   "type": "timeseries",
+   "title": "How fast does it answer?",
+   "description": "Time the cleanroom took per run (nearest-rank p50 and p95 per day), from ping-groups' log.",
+   "datasource": {
+    "type": "frser-sqlite-datasource",
+    "uid": "discord"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "frser-sqlite-datasource",
+      "uid": "discord"
+     },
+     "refId": "A",
+     "queryText": "with r as (select ts/86400*86400 as d, took, row_number() over (partition by ts/86400 order by took) as rn, count(*) over (partition by ts/86400) as n from done where ts between $__from/1000 and $__to/1000) select d as time, min(case when rn >= 0.5 * n then took end) as p50, min(case when rn >= 0.95 * n then took end) as p95 from r group by d order by d",
+     "rawQueryText": "with r as (select ts/86400*86400 as d, took, row_number() over (partition by ts/86400 order by took) as rn, count(*) over (partition by ts/86400) as n from done where ts between $__from/1000 and $__to/1000) select d as time, min(case when rn >= 0.5 * n then took end) as p50, min(case when rn >= 0.95 * n then took end) as p95 from r group by d order by d",
+     "queryType": "time series",
+     "timeColumns": [
+      "time"
+     ]
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      },
+      "axisSoftMin": 0
+     },
+     "noValue": "no data",
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    },
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "id": 2
+  },
+  {
+   "type": "timeseries",
+   "title": "Chime or mention?",
+   "description": "Runs per day by trigger: a chime (it joined in) or a mention (it was asked).",
+   "datasource": {
+    "type": "frser-sqlite-datasource",
+    "uid": "discord"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "frser-sqlite-datasource",
+      "uid": "discord"
+     },
+     "refId": "A",
+     "queryText": "select ts/86400*86400 as time, sum(kind = 'chime') as chime, sum(kind = 'mention') as mention from done where ts between $__from/1000 and $__to/1000 group by 1 order by 1",
+     "rawQueryText": "select ts/86400*86400 as time, sum(kind = 'chime') as chime, sum(kind = 'mention') as mention from done where ts between $__from/1000 and $__to/1000 group by 1 order by 1",
+     "queryType": "time series",
+     "timeColumns": [
+      "time"
+     ]
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 1,
+      "fillOpacity": 85,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "axisSoftMin": 0
+     },
+     "noValue": "no data",
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    },
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "id": 3
+  }
+ ]
+}

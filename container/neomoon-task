@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""neomoon-task: the door to the durable task list, for every writer and reader of it.
+
+  neomoon-task <verb> [args]...     the daemon's task verb as it is (start update end claim next
+                                    sweep set get list snapshot help): the one place that names it
+  neomoon-task set <id> train <t>   file a task in train <t> (any state; "" takes it out)
+  neomoon-task set <id> item <n>    the tracker item it works on (the agent hook reads `#<n>` from the
+                                    description or a `task: <n>` line; NEOMOON_TASK_ITEM sets it on
+                                    a new build or cmd task)
+  neomoon-task set <id> plan <json> its curated plan fields (must, order, notes)
+  neomoon-task lost-alarm           sweep, then send the primary role one `tasks-lost` alarm that
+                                    lists the lost tasks (services left out: their supervisor
+                                    starts them again); nothing when none was lost
+  neomoon-task agent                Claude Code SubagentStart / SubagentStop hook (stdin): an
+                                    `agent-<id>` task per subagent of a role session (owner: that role), with
+                                    the session's pid and a resume field (brief, worktree, branch)
+  neomoon-task audit [--since <h>] [--json]
+                                    compare the last <h> hours (default 24) of agents (tasks/links.jsonl)
+                                    and builds (buildlog/progress) with the task records: what has no
+                                    record, and records with no source. Exit 1 when it finds any
+  neomoon-task resume <id> [queue]  print how to continue a task: its brief, worktree and branch,
+                                    or its command; `queue` also puts it back as queued, open to
+                                    any worker
+
+A writer never fails because of the list: a missing or old daemon, a locked store or a bad
+record print nothing and exit 0 (`agent`, `lost-alarm`); the plain verbs pass the daemon's exit
+code on. NEOMOON_DAEMON names the daemon binary (tests). Briefs are kept in
+~/claude/.services/tasks/briefs/<id>.md, next to the records, so a recreate keeps them.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DAEMON = os.environ.get("NEOMOON_DAEMON") or "homund"
+HERE = Path(__file__).resolve().parent
+TASKS = Path(os.environ.get("NEOMOON_TASKS_DIR") or Path.home() / "claude/.services/tasks/records")
+SERVICES = Path(os.environ.get("CLAUDE_SERVICES_DIR") or Path.home() / "claude/.services")
+BRIEFS = TASKS.parent / "briefs"
+MSG_MAX = 500
+# directories of ~/claude that are no task worktree
+NOT_WORKSPACE = {".bare", ".services", ".bin", "_tools", "design", "dispatch"}
+
+
+def warn_door(why):
+    """One `task-door` warning per container start, in the errors file the Warnings view reads."""
+    mark = Path(os.environ.get("NEOMOON_TASK_WARN_MARK") or "/run/neomoon-task-door")
+    try:
+        mark.touch(exist_ok=False)
+        file = SERVICES / "emacs/errors.jsonl"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        text = f"the task door failed, so the task list may be empty: {' '.join(why.split())[:300]}"
+        row = {"ts": time.strftime("%FT%T%z"), "kind": "task-door", "source": "task-door", "message": text,
+               "count": 1, "frames": [], "file": None, "buffer": "", "mode": "", "this-command": "", "last-command": "", "rev": ""}
+        with file.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass  # warned already, or nowhere to write: the hooks still exit 0
+
+
+def task(*args, quiet=True, absent_ok=False):
+    """Run the task verb; its stdout, or None when it failed (a quiet failure is warned once).
+
+    ABSENT_OK: the daemon's `no task` answer is no failure of the door (an agent whose start was
+    never recorded, or a record a restart cleared, ends with nothing to end)."""
+    verb = args[0] if args else ""
+    try:
+        out = subprocess.run([DAEMON, "task", *args], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as err:
+        if quiet:
+            warn_door(f"{DAEMON} task {verb}: {err}")
+        return None
+    if out.returncode != 0:
+        if absent_ok and "no task `" in out.stderr:
+            return None
+        if quiet:
+            warn_door(f"{DAEMON} task {verb} exit {out.returncode}: {out.stderr or out.stdout}")
+        else:
+            sys.stderr.write(out.stderr)
+        return None
+    return out.stdout
+
+
+def records(text):
+    return [json.loads(line) for line in (text or "").splitlines() if line.strip()]
+
+
+def primary():
+    return os.environ.get("NEOMOON_PRIMARY") or os.environ.get("CLAUDE_PRIMARY") or "manager"
+
+
+# --- the lost alarm ------------------------------------------------------------------------------
+
+
+def lost_line(record):
+    resume = record.get("resume") or {}
+    where = resume.get("worktree") or resume.get("cwd") or ""
+    line = f"{record['id']} {record.get('title', '')}".strip()
+    if where:
+        line += f" [{where}]"
+    if record.get("note"):
+        line += f": {record['note']}"
+    return line
+
+
+def lost_message(lost):
+    """One message under MSG_MAX characters: the count, then one entry per task as long as it fits."""
+    head = f"{len(lost)} task{'s' if len(lost) != 1 else ''} lost in a restart ({lost[0].get('lost') or 'restart'})."
+    tail = " Continue one: neomoon-task resume ID (queue: hand it to a worker)."
+    body, left = "", MSG_MAX - len(head) - len(tail)
+    for n, record in enumerate(lost):
+        entry = " " + " ".join(lost_line(record).split()) + ";"
+        more = f" and {len(lost) - n} more (neomoon-task list lost);"
+        room = left if n == len(lost) - 1 else left - len(more)
+        if len(body) + len(entry) > room:
+            body += more
+            break
+        body += entry
+    return head + body + tail
+
+
+def lost_alarm():
+    task("archive")  # retention: ended over 7 days ago, moved out of records/
+    swept = records(task("sweep"))
+    lost = [r for r in swept if r.get("kind") != "service"]
+    if not lost:
+        return 0
+    msg = lost_message(lost)
+    try:
+        subprocess.run([DAEMON, "msg", "send", primary(), "tasks-lost", msg], capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print(msg)
+    return 0
+
+
+# --- the agent hook -------------------------------------------------------------------------------
+
+
+def in_role_session():
+    return subprocess.run(["sh", str(HERE / "is-role.sh"), "any"], check=False).returncode == 0
+
+
+def claude_pid():
+    """The nearest claude ancestor of this hook (the session that runs the subagent), else the parent."""
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            argv0 = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
+            if os.path.basename(argv0) == "claude":
+                return pid
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return os.getppid()
+
+
+def transcript(event):
+    """The subagent's own transcript: <dir>/<session>/subagents/agent-<id>.jsonl."""
+    parent = event.get("transcript_path") or ""
+    session = event.get("session_id") or Path(parent).stem
+    name = f"agent-{event['agent_id']}.jsonl"
+    path = Path(parent).parent / session / "subagents" / name
+    # an agent of a workflow run lives one level down: workflows/<run>/
+    return path if path.exists() else next(path.parent.glob(f"workflows/*/{name}"), path)
+
+
+def first_prompt(path):
+    """The brief: the text of the transcript's first user line, or None when not written yet."""
+    try:
+        with open(path) as f:
+            line = f.readline()
+        content = (json.loads(line).get("message") or {}).get("content")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(content, list):
+        content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
+    return content or None
+
+
+def worktree_of(brief):
+    """The first ~/claude/<workspace>/<repo> the brief names, and the branch it names (-b or feature/)."""
+    tree = None
+    for ws, repo in re.findall(r"~/claude/([\w.-]+)/([\w.-]+)", brief):
+        if ws not in NOT_WORKSPACE and not repo.endswith((".md", ".git")):
+            tree = f"~/claude/{ws}/{repo}"
+            break
+    branch = re.search(r"\s-b\s+([\w./-]+)", brief) or re.search(r"\b(feature/[\w.-]+(?:/[\w.-]+)*)", brief)
+    return tree, branch.group(1).rstrip(".") if branch else None
+
+
+def meta_of(path):
+    try:
+        return json.loads(path.with_suffix(".meta.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def item_of(description, brief):
+    """The tracker id an agent works on: `#<n>` opening its description, else a `task: <n>` line of its brief."""
+    found = re.match(r"\s*#(\d+)", description or "") or re.search(r"(?m)^\s*task:\s*#?(\d+)\s*$", brief or "")
+    return found.group(1) if found else None
+
+
+def agent_start(event, wait=60.0):
+    tid = f"agent-{event['agent_id']}".lower()
+    path = transcript(event)
+    resume = {"kind": "agent", "agent": event["agent_id"], "transcript": str(path), "type": event.get("agent_type")}
+    task("start", tid, "agent", event.get("agent_type") or "agent", "owner", os.environ.get("CLAUDE_ROLE") or primary(),
+         "pid", str(claude_pid()), "resume", json.dumps(resume))
+    # the transcript holds the brief a moment later: fill it in from a child, so the hook returns now
+    if os.fork():
+        return
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)  # the hook's pipes close now, so Claude Code does not wait for the child
+    deadline = time.time() + wait
+    while (brief := first_prompt(path := transcript(event))) is None and time.time() < deadline:
+        time.sleep(0.5)
+    if brief is None:
+        os._exit(0)
+    BRIEFS.mkdir(parents=True, exist_ok=True)
+    (BRIEFS / f"{tid}.md").write_text(brief)
+    tree, branch = worktree_of(brief)
+    meta = meta_of(path)
+    resume.update(brief=str(BRIEFS / f"{tid}.md"), worktree=tree, branch=branch, transcript=str(path),
+                  parent=meta.get("parentAgentId"), model=meta.get("model"))
+    title = (meta.get("description") or event.get("agent_type") or "agent").strip()
+    item = item_of(title, brief)
+    task("update", tid, "title", title, *(["item", item] if item else []),
+         "resume", json.dumps({k: v for k, v in resume.items() if v}))
+    os._exit(0)
+
+
+def agent_hook(stdin):
+    try:
+        event = json.loads(stdin.read() or "{}")
+    except ValueError:
+        return 0
+    name, agent = event.get("hook_event_name"), event.get("agent_id")
+    if not agent or name not in ("SubagentStart", "SubagentStop") or not in_role_session():
+        return 0
+    if name == "SubagentStart":
+        agent_start(event)
+    else:
+        task("end", f"agent-{agent}".lower(), "done", absent_ok=True)
+    return 0
+
+
+# --- resume ---------------------------------------------------------------------------------------
+
+
+def resume(tid, queue=False):
+    out = task("get", tid, quiet=False)
+    if out is None:
+        return 1
+    record = json.loads(out)
+    how = record.get("resume") or {}
+    state = record["state"] + (f" ({record['lost']})" if record.get("lost") else "")
+    print(f"{record['id']}: {record.get('title', '')}")
+    print(f"state {state}, resumed {record.get('resumes', 0)} times, in {record.get('where', '?')}")
+    if record.get("note"):
+        print(f"note: {record['note']}")
+    if how.get("kind") == "agent":
+        if how.get("worktree"):
+            print(f"worktree: {how['worktree']}" + (f" (branch {how['branch']})" if how.get("branch") else ""))
+            print("Read the branch first: the lost run may have committed more than its note says.")
+        brief = Path(how["brief"]).read_text() if how.get("brief") and Path(how["brief"]).exists() else first_prompt(how.get("transcript", ""))
+        print(f"brief ({how.get('brief') or how.get('transcript') or 'not kept'}):")
+        print(brief or "(no brief kept)")
+    elif how.get("kind") == "cmd":
+        print(f"command: {' '.join(how.get('argv') or [])}" + (f" (in {how['cwd']})" if how.get("cwd") else ""))
+    else:
+        print("no resume field: nothing says how to continue it")
+    if queue:
+        if not how:
+            sys.stderr.write("neomoon-task: no resume field, so no worker could take it\n")
+            return 1
+        if task("update", tid, "state", "queued", quiet=False) is None:
+            return 1
+        print("queued: the next worker takes it")
+    return 0
+
+
+# --- audit ----------------------------------------------------------------------------------------
+
+
+def build_task_id(build_id):
+    return "build-" + re.sub(r"[^a-z0-9._-]+", "-", build_id.lower())
+
+
+def jsonl(path):
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    return rows
+
+
+def json_files(directory):
+    for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+        try:
+            yield json.loads(path.read_text())
+        except (OSError, ValueError):
+            pass
+
+
+def audit(since_hours, now=None):
+    """Sources of the window against the records: {"since", "agents", "builds"}, each with
+    `missing` (a source with no record) and `orphans` (a record with no source)."""
+    cutoff = (now if now is not None else time.time()) - since_hours * 3600
+    held = {r.get("id"): r for r in json_files(TASKS)}
+    result = {"since": cutoff, "hours": since_hours}
+    sources = {
+        "agents": {f"agent-{r['agent']}".lower(): r.get("desc") or "" for r in jsonl(TASKS.parent / "links.jsonl")
+                   if r.get("agent") and (r.get("start") or 0) >= cutoff},
+        "builds": {build_task_id(r["id"]): r.get("cmd") or "" for r in json_files(SERVICES / "buildlog/progress")
+                   if r.get("id") and (r.get("started") or 0) >= cutoff},
+    }
+    for name, kind in (("agents", "agent"), ("builds", "build")):
+        source = sources[name]
+        result[name] = {
+            "sources": len(source),
+            "missing": [{"id": i, "title": t} for i, t in sorted(source.items()) if i not in held],
+            "orphans": [{"id": i, "title": r.get("title", "")} for i, r in sorted(held.items())
+                        if r.get("kind") == kind and (r.get("started") or 0) >= cutoff and i not in source],
+        }
+    return result
+
+
+def audit_cmd(args):
+    since, as_json = 24.0, False
+    while args:
+        arg = args.pop(0)
+        if arg == "--json":
+            as_json = True
+        elif arg == "--since" and args:
+            try:
+                since = float(args.pop(0))
+            except ValueError:
+                sys.exit("neomoon-task: --since takes hours")
+        else:
+            sys.exit("usage: neomoon-task audit [--since <hours>] [--json]")
+    found = audit(since)
+    if as_json:
+        print(json.dumps(found))
+    else:
+        for name in ("agents", "builds"):
+            part = found[name]
+            print(f"{name}: {part['sources']} in the last {since:g} h")
+            for row in part["missing"]:
+                print(f"  no record: {row['id']} {row['title']}".rstrip())
+            for row in part["orphans"]:
+                print(f"  no source: {row['id']} {row['title']}".rstrip())
+    return 1 if any(found[n]["missing"] or found[n]["orphans"] for n in ("agents", "builds")) else 0
+
+
+def main(argv):
+    verb = argv[0] if argv else "help"
+    if verb == "audit":
+        return audit_cmd(argv[1:])
+    if verb == "lost-alarm":
+        return lost_alarm()
+    if verb == "agent":
+        return agent_hook(sys.stdin)
+    if verb == "resume" and len(argv) in (2, 3) and argv[2:] in ([], ["queue"]):
+        return resume(argv[1], queue=len(argv) == 3)
+    if verb in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    try:
+        os.execvp(DAEMON, [DAEMON, "task", *argv])
+    except OSError as err:
+        sys.exit(f"neomoon-task: {err}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

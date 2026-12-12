@@ -1,0 +1,140 @@
+;;; neomoon-stage-kit-test.el --- ERT for the stage scene kit -*- lexical-binding: t -*-
+;; emacs --batch -L container/emacs -L container/emacs/widgetry -l tests/el/neomoon-stage-kit-test.el -f ert-run-tests-batch-and-exit
+(require 'ert)
+(require 'neomoon-stage-kit)
+(require 'neomoon-app-stage-kit)
+
+(defvar neomoon-stage-kit-test--now 1000.0)
+
+(defconst neomoon-stage-kit-test--spec
+  '((type . "col")
+    (children
+     ((type . "text") (text . "Kit"))
+     ((type . "ring") (id . "r") (label . "Build homun") (topic . "stage.p"))
+     ((type . "tests") (id . "t") (buffer . "*kit-build*"))
+     ((type . "log") (id . "l") (buffer . "*kit-build*") (lines . 3))
+     ((type . "files") (id . "f") (dir . "/w"))
+     ((type . "commits") (id . "c") (dir . "/w"))
+     ((type . "budget") (id . "b")))))
+
+(defmacro neomoon-stage-kit-test--with (&rest body)
+  "Run BODY with the kit scene \"kit\" shown, its data stored, on a fake clock; no timers."
+  (declare (indent 0))
+  `(let* ((neomoon-stage-dir (file-name-as-directory (make-temp-file "stage" t)))
+          (neomoon-stage-scenes (make-hash-table :test #'equal))
+          (neomoon-stage-kit--data (make-hash-table :test #'equal))
+          (neomoon-stage-kit-test--now 1000.0)
+          (neomoon-clock-time-function (lambda () neomoon-stage-kit-test--now))
+          (neomoon-clock--clients nil) (neomoon-clock--periods nil) (neomoon-clock--timer nil)
+          (neomoon-clock--wanted nil) (neomoon-clock-focused-function (lambda () t))
+          (neomoon-stage-kit--buffers nil) (neomoon-stage-kit--timer nil)
+          (neomoon-stage-kit-event-functions nil)
+          (neomoon-stage-kit-visible-function (lambda (_) t)))
+     (cl-letf (((symbol-function 'neomoon-stage-kit--arm) #'ignore)
+               ((symbol-function 'neomoon-clock--start) #'ignore))
+       (neomoon-stage-kit-test--data 5 1 '("compiling" "test a ok" "test b ok"))
+       (neomoon-stage-kit-put '("topic" "stage.p") 0.5)
+       (neomoon-stage-kit-put '("status" "/w") '(("src/a.el" "M" 999.5) ("b.el" "??" 100.0)))
+       (neomoon-stage-kit-put '("commits" "/w" nil) '(:base "abc" :commits (("111" "one") ("222" "two"))))
+       (neomoon-stage-kit-put '("budget") 42)
+       (unwind-protect
+           (progn (neomoon-stage-show "t" "kit" "Kit" neomoon-stage-kit-test--spec "ephemeral") ,@body)
+         (dolist (b (buffer-list)) (when (string-prefix-p "*stage " (buffer-name b)) (kill-buffer b)))
+         (delete-directory neomoon-stage-dir t)))))
+
+(defun neomoon-stage-kit-test--data (pass fail lines)
+  (neomoon-stage-kit-put '("build" "*kit-build*" nil)
+                       (list :name "*kit-build*" :total (length lines) :lines lines :pass pass :fail fail)))
+
+(defun neomoon-stage-kit-test--buf () (get-buffer (neomoon-stage-buffer-name "kit")))
+(defun neomoon-stage-kit-test--text () (with-current-buffer (neomoon-stage-kit-test--buf) (buffer-string)))
+(defun neomoon-stage-kit-test--tick (dt)
+  (cl-incf neomoon-stage-kit-test--now dt)
+  (neomoon-stage-kit-tick nil))
+(defun neomoon-stage-kit-test--settle ()
+  (dotimes (_ 60) (neomoon-stage-kit-test--tick (/ 1.0 30))))
+
+(defun neomoon-stage-kit-test--runs (id)
+  "How many separate runs of text carry the node ID."
+  (with-current-buffer (neomoon-stage-kit-test--buf)
+    (let ((pos (point-min)) (n 0) (in nil))
+      (while (< pos (point-max))
+        (let ((here (and (equal (get-text-property pos 'neomoon-stage-node) id)
+                         ;; a newline between two lines of one part joins them
+                         t)))
+          (when (and here (not in)) (cl-incf n))
+          (setq in (or here (and in (eq (char-after pos) ?\n)))))
+        (cl-incf pos))
+      n)))
+
+(ert-deftest neomoon-stage-kit-parts-render-from-spec ()
+  (neomoon-stage-kit-test--with
+    (let ((text (neomoon-stage-kit-test--text)))
+      (should (string-match-p "◑ Build homun.* 50%" text))
+      (should (string-match-p "✓ 5 .*✗ 1" text))
+      (should (string-match-p "│ test b ok" text))
+      (should (string-match-p "• a\\.el" text))
+      (should (string-match-p "+ b\\.el" text))
+      (should (string-match-p "main ─●─◉" text))
+      (should (string-match-p "222 two" text))
+      (should (string-match-p "5h budget .* 42%" text)))
+    (with-current-buffer (neomoon-stage-kit-test--buf)
+      (goto-char (point-min)) (search-forward "a.el")
+      (should (equal (get-text-property (point) 'neomoon-kit-open) '(file "/w/src/a.el")))
+      (goto-char (point-min)) (search-forward "◉")
+      (should (equal (get-text-property (1- (point)) 'neomoon-kit-open) '(commit "/w" "222"))))
+    (should (string-match-p "tests ✓ 5" (neomoon-stage-text '((type . "tests") (buffer . "*kit-build*")))))
+    (should-error (neomoon-stage-validate '((type . "files"))) :type 'neomoon-stage-invalid)))
+
+(ert-deftest neomoon-stage-kit-tick-leaves-unchanged-spans ()
+  (neomoon-stage-kit-test--with
+    (with-current-buffer (neomoon-stage-kit-test--buf)
+      (neomoon-stage-kit-test--tick 30.0)   ; the file heat cools: let it settle
+      (let ((tick (buffer-chars-modified-tick)) (neomoon-stage-kit--writes 0))
+        (neomoon-stage-kit-test--tick 0.0)
+        (should (= neomoon-stage-kit--writes 0))
+        (should (= tick (buffer-chars-modified-tick))))
+      (let* ((before (buffer-string)) (lines (split-string before "\n")) (neomoon-stage-kit--writes 0))
+        (neomoon-stage-kit-test--data 6 1 '("compiling" "test a ok" "test b ok"))
+        (neomoon-stage-kit-test--settle)
+        (should (= neomoon-stage-kit--writes 1)) ; one counter tick, one line
+        (cl-loop for old in lines for new in (split-string (buffer-string) "\n")
+                 unless (string-match-p "tests" old) do (should (equal old new)))
+        (should (string-match-p "✓ 6" (buffer-string)))))))
+
+(ert-deftest neomoon-stage-kit-each-part-once ()
+  (neomoon-stage-kit-test--with
+    (cl-flet ((once () (dolist (id '("r" "t" "l" "f" "c" "b")) (should (= 1 (neomoon-stage-kit-test--runs id))))))
+      (once)
+      (neomoon-stage-kit-test--data 9 0 '("a" "b" "c" "d" "e" "f"))
+      (neomoon-stage-kit-put '("topic" "stage.p") 1.0)
+      (neomoon-stage-kit-test--settle)
+      (once)
+      (should (string-match-p "│ f" (neomoon-stage-kit-test--text)))
+      (should (= 1 (with-temp-buffer (insert (neomoon-stage-kit-test--text)) (how-many "5h budget" (point-min)))))
+      (neomoon-stage-render (neomoon-stage-scene "kit"))
+      (once)
+      (should (= 6 (length (buffer-local-value 'neomoon-stage-kit--insts (neomoon-stage-kit-test--buf))))))))
+
+(ert-deftest neomoon-stage-kit-agents-scene ()
+  (let ((neomoon-stage-kit--builds '(("/w" build-fail 1.0))) (neomoon-stage-kit--banner nil))
+    (let ((spec (neomoon-stage-kit-agents-spec '(("a1" "Fix it" 900 "/w") ("a2" "Other" 950 nil)))))
+      (should (neomoon-stage-validate spec))
+      (should (string-match-p "build failed" (format "%S" spec)))
+      (should (= 1 (cl-count "a1-commits" (flatten-tree spec) :test #'equal))))))
+
+(ert-deftest neomoon-stage-kit-frame-time ()
+  "Four agents' parts, data changing every frame: 200 ticks run on a stubbed clock (no wall time is measured)."
+  (neomoon-stage-kit-test--with
+    (neomoon-stage-show "t" "kit" "Kit" (neomoon-stage-kit-agents-spec
+                                       (cl-loop for i below 4 collect (list (format "a%d" i) "Agent" 900 "/w")))
+                      "ephemeral")
+    (let* ((clock 1000.0) (n 200) (ticks 0))
+      (cl-letf (((symbol-function 'float-time) (lambda (&optional _) (cl-incf clock (/ 1.0 30)))))
+        (dotimes (i n)
+          (neomoon-stage-kit-put '("build" nil "/w") (list :name "x" :total i :pass i :fail (/ i 50)
+                                                         :lines (mapcar #'number-to-string (number-sequence (max 0 (- i 10)) i))))
+          (neomoon-stage-kit-test--tick (/ 1.0 30))
+          (cl-incf ticks)))
+      (should (= n ticks))
+      (should (neomoon-stage-validate (neomoon-stage-scene-root (neomoon-stage-scene "kit")))))))

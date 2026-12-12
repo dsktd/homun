@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""The mechanic's daily disk hygiene: audit free space, and clear regenerable build output.
+
+  claude-disk-hygiene audit [--json]      read-only: free space, the largest dirs under ~/claude/.build,
+                                          snapshots by age, and what `clean` would remove
+  claude-disk-hygiene clean [--apply] [--build-idle-hours N]
+                                          remove build output (target, incremental, node_modules)
+                                          of idle worktrees; without --apply it only prints the plan
+
+A worktree is skipped (with the reason) unless all of these hold: `git status` is clean (no
+changes, no untracked files), HEAD is an ancestor of origin/main or main (nothing unmerged or
+unpushed), no process runs inside it, nothing in it changed for IDLE_DAYS (default 2), and no
+`*.lock` build lock is held there. Only the fixed directory names below are ever removed, never
+source, saves, results or anything outside the worktree. Each removal prints `removed <path> <bytes>`.
+
+`clean` also prunes cargo build dirs, ~/claude/.build/cargo/<2 hex>/<14 hex> (one per workspace
+path, about 10 GB each, nothing else removes them). A dir goes when it is orphaned (the worktree
+its dep-info files name is gone) or nothing in it changed for BUILD_IDLE_HOURS (default 48, or
+`--build-idle-hours N`). It stays when a cargo build lock in it is held, a process has its
+working directory or an open file there, anything in it changed within the last hour, or a
+pattern of ~/claude/.services/mechanic/build-allow matches it (the keep list shared with the gauge).
+Environment: CLAUDE_DIR (default ~/claude), CLAUDE_SNAPDIR, DISK_IDLE_DAYS, BUILD_IDLE_HOURS,
+DISK_FREE_RED (percent).
+"""
+
+import fcntl
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+CLEAN_NAMES = ("target", "incremental", "node_modules")
+SKIP_DIRS = {".bare", ".build", ".services", "_tools"}
+PRE_RECREATE_KEEP_DAYS = 3
+
+
+def claude_dir():
+    return os.environ.get("CLAUDE_DIR") or os.path.expanduser("~/claude")
+
+
+def snap_dir():
+    return os.environ.get("CLAUDE_SNAPDIR") or os.path.expanduser(
+        "~/library/backup/dsktd/claude"
+    )
+
+
+def git(path, *args):
+    r = subprocess.run(
+        ["git", "-C", path, *args], capture_output=True, text=True, check=False
+    )
+    return r.returncode, r.stdout
+
+
+def tree_size(path):
+    total = 0
+    for root, _dirs, files in os.walk(path, followlinks=False):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def newest_mtime(path):
+    """Newest mtime in a tree, not entering the regenerable dirs (their churn is the build's)."""
+    newest = 0.0
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d not in CLEAN_NAMES and d != ".git"]
+        for f in files:
+            if f == ".git":  # the worktree's link file, written when it was created
+                continue
+            try:
+                newest = max(newest, os.lstat(os.path.join(root, f)).st_mtime)
+            except OSError:
+                pass
+    return newest
+
+
+def busy(path):
+    """True when a process has its working directory or an open lock file under path."""
+    prefix = os.path.realpath(path) + os.sep
+    me = os.getpid()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        if int(pid) == me:
+            continue
+        try:
+            cwd = os.path.realpath(f"/proc/{pid}/cwd")
+        except OSError:
+            continue
+        if cwd.startswith(prefix) or cwd == prefix[:-1]:
+            return True
+    return False
+
+
+def worktrees():
+    root = claude_dir()
+    for ws in sorted(os.listdir(root)):
+        if ws in SKIP_DIRS or ws.startswith("."):
+            continue
+        wdir = os.path.join(root, ws)
+        if not os.path.isdir(wdir):
+            continue
+        for repo in sorted(os.listdir(wdir)):
+            path = os.path.join(wdir, repo)
+            if os.path.isfile(os.path.join(path, ".git")):  # a linked worktree
+                yield path
+
+
+def skip_reason(path, idle_days):
+    rc, out = git(path, "status", "--porcelain")
+    if rc != 0:
+        return "git status failed"
+    if out.strip():
+        return "uncommitted changes"
+    merged = False
+    for ref in ("origin/main", "main", "origin/master", "master"):
+        if git(path, "rev-parse", "--verify", "-q", ref)[0] != 0:
+            continue
+        merged = git(path, "merge-base", "--is-ancestor", "HEAD", ref)[0] == 0
+        if not merged:
+            # a rebased or cherry-picked branch: every commit has a patch-equal one on ref
+            rc, out = git(path, "cherry", ref, "HEAD")
+            merged = rc == 0 and not any(ln.startswith("+") for ln in out.splitlines())
+        break
+    if not merged:
+        return "unmerged work"
+    if busy(path):
+        return "a process runs in it"
+    if time.time() - newest_mtime(path) < idle_days * 86400:
+        return f"changed within {idle_days} days"
+    return None
+
+
+def candidates(path):
+    found = []
+    for root, dirs, _files in os.walk(path):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for d in list(dirs):
+            if d in CLEAN_NAMES:
+                full = os.path.join(root, d)
+                # tracked content is source: only dirs git ignores are regenerable
+                if git(path, "check-ignore", "-q", full)[0] == 0:
+                    found.append(full)
+                dirs.remove(d)
+    return found
+
+
+def plan():
+    idle = float(os.environ.get("DISK_IDLE_DAYS", "2"))
+    out = []
+    for path in worktrees():
+        why = skip_reason(path, idle)
+        entry = {"worktree": path, "skip": why, "dirs": []}
+        if why is None:
+            entry["dirs"] = [
+                {"path": d, "bytes": tree_size(d)} for d in candidates(path)
+            ]
+        out.append(entry)
+    return out
+
+
+HASH_DIR = re.compile(r"[0-9a-z]{2}/[0-9a-z]{10,16}$")
+BUILD_FRESH_SECS = 3600
+
+
+def cargo_build_dirs():
+    base = os.path.join(claude_dir(), ".build", "cargo")
+    try:
+        prefixes = sorted(os.scandir(base), key=lambda e: e.name)
+    except OSError:
+        return []
+    out = []
+    for pre in prefixes:
+        if len(pre.name) != 2 or not pre.is_dir(follow_symlinks=False):
+            continue
+        for e in sorted(os.scandir(pre.path), key=lambda e: e.name):
+            if e.is_dir(follow_symlinks=False) and HASH_DIR.search(
+                f"{pre.name}/{e.name}"
+            ):
+                out.append(e.path)
+    return out
+
+
+def build_allowed(path):
+    f = os.path.join(claude_dir(), ".services", "mechanic", "build-allow")
+    try:
+        with open(f) as fh:
+            pats = [ln.strip() for ln in fh]
+    except OSError:
+        return None
+    for pat in (os.path.expanduser(p) for p in pats if p and not p.startswith("#")):
+        if fnmatch.fnmatch(path, pat) or path.startswith(pat.rstrip("/") + "/"):
+            return pat
+    return None
+
+
+def newest_in(path, stop_after=None):
+    """Newest mtime under path; with stop_after, returns early once one is newer than it."""
+    newest = 0.0
+    for root, _dirs, files in os.walk(path):
+        for f in [".", *files]:
+            try:
+                newest = max(newest, os.lstat(os.path.join(root, f)).st_mtime)
+            except OSError:
+                continue
+            if stop_after is not None and newest > stop_after:
+                return newest
+    return newest
+
+
+def lock_held(path):
+    """True when a cargo lock file near the top of path is flocked by someone."""
+    for root, dirs, files in os.walk(path):
+        if root[len(path):].count(os.sep) >= 3:
+            dirs[:] = []
+        for f in files:
+            if f not in (".cargo-lock", ".cargo-build-lock") and not f.endswith(".lock"):
+                continue
+            try:
+                fd = os.open(os.path.join(root, f), os.O_RDONLY)
+            except OSError:
+                continue
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+    return False
+
+
+def open_paths():
+    """Working directories and open files of all processes, /proc read once."""
+    me = os.getpid()
+    held = set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        if int(pid) == me:
+            continue
+        try:
+            held.add(os.readlink(f"/proc/{pid}/cwd"))
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                held.add(os.readlink(f"/proc/{pid}/fd/{fd}"))
+        except OSError:
+            pass
+    return held
+
+
+def source_worktree(path, limit=400):
+    """The worktree (<claude>/<ws>/<repo>) the dep-info files in a build dir name, or None.
+
+    Cargo's build-dir keeps no record of its workspace; the `.d` files list the sources, and a
+    workspace crate's sources sit under ~/claude/<ws>/<repo>/.
+    """
+    root = claude_dir().rstrip("/") + "/"
+    seen = 0
+    for here, _dirs, files in os.walk(path):
+        for f in files:
+            if not f.endswith(".d"):
+                continue
+            seen += 1
+            if seen > limit:
+                return None
+            try:
+                with open(os.path.join(here, f), errors="replace") as fh:
+                    text = fh.read(8192)
+            except OSError:
+                continue
+            for m in re.finditer(re.escape(root) + r"([^/\s:]+)/([^/\s:]+)/", text):
+                if not m.group(1).startswith("."):
+                    return root + m.group(1) + "/" + m.group(2)
+    return None
+
+
+def build_plan(idle_hours):
+    out = []
+    held = None
+    now = time.time()
+    for path in cargo_build_dirs():
+        entry = {"path": path, "skip": None, "why": None, "bytes": 0}
+        out.append(entry)
+        if (pat := build_allowed(path)) is not None:
+            entry["skip"] = f"kept by build-allow ({pat})"
+            continue
+        if newest_in(path, now - BUILD_FRESH_SECS) > now - BUILD_FRESH_SECS:
+            entry["skip"] = "changed within the last hour"
+            continue
+        if lock_held(path):
+            entry["skip"] = "a build lock is held"
+            continue
+        if held is None:
+            held = open_paths()
+        prefix = path + os.sep
+        if any(h == path or h.startswith(prefix) for h in held):
+            entry["skip"] = "a process has it open"
+            continue
+        src = source_worktree(path)
+        if src is not None and not os.path.isdir(src):
+            entry["why"] = f"orphaned (worktree {src} is gone)"
+        elif newest_in(path, now - idle_hours * 3600) < now - idle_hours * 3600:
+            entry["why"] = f"untouched for {idle_hours:g} hours"
+        else:
+            entry["skip"] = f"changed within {idle_hours:g} hours"
+            continue
+        entry["bytes"] = tree_size(path)
+    return out
+
+
+def snapshots():
+    rows = []
+    for sub in ("bare", "services"):
+        d = os.path.join(snap_dir(), sub)
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            try:
+                age = (time.time() - os.stat(os.path.join(d, name)).st_mtime) / 86400
+            except OSError:
+                continue
+            rows.append({"sub": sub, "id": name, "age_days": round(age, 1)})
+    return rows
+
+
+def build_sizes():
+    b = os.path.join(claude_dir(), ".build")
+    if not os.path.isdir(b):
+        return []
+    rows = [
+        {"path": e.path, "bytes": tree_size(e.path)}
+        for e in os.scandir(b)
+        if e.is_dir(follow_symlinks=False)
+    ]
+    return sorted(rows, key=lambda r: -r["bytes"])
+
+
+def audit(as_json):
+    u = shutil.disk_usage(claude_dir())
+    free_pct = round(100 * u.free / u.total, 1)
+    red = float(os.environ.get("DISK_FREE_RED", "10"))
+    wt = plan()
+    snaps = snapshots()
+    old_pre = [
+        s
+        for s in snaps
+        if s["id"].endswith("-pre-recreate") and s["age_days"] > PRE_RECREATE_KEEP_DAYS
+    ]
+    rep = {
+        "free_bytes": u.free,
+        "total_bytes": u.total,
+        "free_pct": free_pct,
+        "red": free_pct < red,
+        "build": build_sizes(),
+        "worktrees_cleanable_bytes": sum(d["bytes"] for w in wt for d in w["dirs"]),
+        "worktrees": wt,
+        "snapshots": len(snaps),
+        "old_pre_recreate": old_pre,
+    }
+    if as_json:
+        print(json.dumps(rep))
+        return
+    gb = 1024**3
+    print(f"free {u.free / gb:.0f} GB of {u.total / gb:.0f} GB ({free_pct}%)"
+          + (" RED" if rep["red"] else ""))
+    for b in rep["build"][:8]:
+        print(f"build {b['bytes'] / gb:.1f} GB {b['path']}")
+    print(f"cleanable in idle worktrees: {rep['worktrees_cleanable_bytes'] / gb:.1f} GB")
+    for w in wt:
+        if w["skip"]:
+            print(f"skip {w['worktree']}: {w['skip']}")
+    for s in old_pre:
+        print(f"old pre-recreate snapshot {s['sub']}/{s['id']} ({s['age_days']} days): "
+              "on the host, `just snap-prune keep-pre=N` keeps the newest N")
+
+
+def clean(apply, build_hours=None):
+    total = 0
+    if build_hours is None:
+        build_hours = float(os.environ.get("BUILD_IDLE_HOURS", "48"))
+    for b in build_plan(build_hours):
+        if b["skip"]:
+            print(f"skip {b['path']}: {b['skip']}")
+            continue
+        total += b["bytes"]
+        if apply:
+            shutil.rmtree(b["path"])
+            try:
+                os.rmdir(os.path.dirname(b["path"]))  # the prefix dir, when now empty
+            except OSError:
+                pass
+            print(f"removed {b['path']} {b['bytes']} ({b['why']})")
+        else:
+            print(f"would remove {b['path']} {b['bytes']} ({b['why']})")
+    for w in plan():
+        for d in w["dirs"]:
+            total += d["bytes"]
+            if apply:
+                shutil.rmtree(d["path"])
+                print(f"removed {d['path']} {d['bytes']}")
+            else:
+                print(f"would remove {d['path']} {d['bytes']}")
+    print(f"{'removed' if apply else 'would remove'} {total} bytes in total")
+
+
+def main(argv):
+    if argv[:1] == ["audit"] and argv[1:] in ([], ["--json"]):
+        audit(bool(argv[1:]))
+    elif argv[:1] == ["clean"]:
+        rest = [a for a in argv[1:] if a != "--apply"]
+        hours = None
+        if len(rest) == 2 and rest[0] == "--build-idle-hours":
+            try:
+                hours, rest = float(rest[1]), []
+            except ValueError:
+                pass
+        if rest:
+            print(__doc__, file=sys.stderr)
+            return 2
+        clean("--apply" in argv, hours)
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

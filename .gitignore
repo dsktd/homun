@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+/container/neomoon-gateway/neomoon-gateway
+/container/android/out/

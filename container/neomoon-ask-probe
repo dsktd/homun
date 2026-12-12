@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""neomoon-ask-probe [<dir>]: the allow verifier as the permission hook sees it, for the doctor.
+
+<dir> (default /run/neomoon) is where the launcher mounts askd's socket directory, with askd's
+verdicts at <dir>/ask. Prints one word, the first that holds:
+
+  absent     no <dir>/ask: this container was made before the mounts existed
+  writable   <dir>/ask can be written from here, so the hook refuses every allow in it
+  untrusted  <dir>/ask is not what the hook takes an allow from (the reason follows on the same
+             line): not the launcher's path, reached through a symlink, or not itself a read-only
+             mount in this process's mount table
+  silent     nothing answers on <dir>/ask.sock (the reason follows on the same line)
+  ok         askd answers and the hook takes its verdicts
+
+The checks are the hook's own (`trusted` in the session daemon's approve.rs): that a write fails is not
+enough, a process in a container can make a directory of its own fail it.
+
+It asks askd for an ask that does not exist: any JSON answer shows it is there, and nothing is
+created, so no popup appears on the host. Run with `python3 -I`.
+"""
+
+import json
+import os
+import socket
+import sys
+
+# Where the launcher mounts askd's socket directory (`ask-mounts` in run.nu)
+LAUNCHER = "/run/neomoon"
+
+
+def answers(path):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3)
+        s.connect(path)
+        s.sendall(b'{"op":"get","id":"ask-00"}\n')
+        return "ok" in json.loads(s.makefile().readline())
+
+
+def ro_mount_point(mountinfo, directory):
+    """Whether `directory` is, in the text of /proc/self/mountinfo, a mount point whose topmost
+    mount is read-only."""
+    options = None
+    for line in mountinfo.splitlines():
+        fields = line.split(" ")
+        # fields 5 and 6: the mount point, then the mount's own options
+        if len(fields) > 5 and fields[4] == directory:
+            options = fields[5]
+    return options is not None and "ro" in options.split(",")
+
+
+def untrusted(root, launcher=LAUNCHER, mountinfo=None):
+    """Why the hook takes no allow from <root>/ask, or None when it does."""
+    verdicts = os.path.join(root, "ask")
+    if root != launcher:
+        return f"{verdicts} is not the launcher's path {launcher}/ask"
+    if os.path.realpath(verdicts) != verdicts:
+        return f"{verdicts} is reached through a symlink"
+    if mountinfo is None:
+        try:
+            with open("/proc/self/mountinfo") as f:
+                mountinfo = f.read()
+        except OSError as e:
+            return f"cannot read the mount table: {e}"
+    if not ro_mount_point(mountinfo, verdicts):
+        return f"{verdicts} is not a read-only mount here"
+    return None
+
+
+def state(root, launcher=LAUNCHER, mountinfo=None):
+    verdicts = os.path.join(root, "ask")
+    if not os.path.isdir(verdicts):
+        return "absent"
+    # the hook's own test (access(2), W_OK): a read-only mount fails it for root too
+    if os.access(verdicts, os.W_OK):
+        return "writable"
+    why = untrusted(root, launcher, mountinfo)
+    if why:
+        return f"untrusted: {why}"
+    try:
+        return "ok" if answers(os.path.join(root, "ask.sock")) else "silent: not askd's answer"
+    except (OSError, ValueError) as e:
+        return f"silent: {e}"
+
+
+def main(argv):
+    print(state(argv[1] if len(argv) > 1 else LAUNCHER))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

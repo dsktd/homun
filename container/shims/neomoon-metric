@@ -1,0 +1,3 @@
+#!/bin/sh
+# neomoon-metric <name> <value> [<key>=<value> ...]: one row into the metrics store (container/neomoon_findings.py)
+exec python3 -I "$(dirname "$0")/../neomoon_findings.py" metric "$@"

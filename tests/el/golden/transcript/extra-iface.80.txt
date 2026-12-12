@@ -1,0 +1,10 @@
+turn You  22:51
+claude-transcript-text session  22:51
+claude-transcript-tool  $ ls /tmp/example   # List example file
+claude-transcript-tool 📄 notes.txt  lines 1–50 ✓ 50 lines
+claude-transcript-note Hand-off: from a83289aa
+claude-transcript-system System: compact_boundary  compacted (aut
+claude-transcript-summary Summary: compacted context
+turn You  23:00
+claude-transcript-text session  23:00
+claude-transcript-tool 🔍 needle  in /tmp ⏹ interrupted

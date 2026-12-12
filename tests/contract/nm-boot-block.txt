@@ -1,0 +1,20 @@
+;; -*- lexical-binding: t; -*-
+;; nm-boot begin: Neomoon's remote client.  Delete this block to remove it.
+(setq nm-boot-conf '(:url "http://127.0.0.1:18443/" :device "laptop"))
+(let* ((file (locate-user-emacs-file "nm-remote/nm-boot.el"))
+       (ca (locate-user-emacs-file "nm-remote/ca.pem"))
+       (url (plist-get nm-boot-conf :url)) (key (plist-get nm-boot-conf :key)))
+  (condition-case err
+      (progn
+        (unless (or (file-exists-p file)
+                    (not (or (string-prefix-p "http:" url) (file-exists-p ca))))
+          (make-directory (file-name-directory file) t)
+          (require 'url)
+          (require 'gnutls)
+          (let ((gnutls-trustfiles (list ca)) (gnutls-verify-error t)
+                (url-request-extra-headers (and key (string-prefix-p "https:" url) (list (cons "X-Homun-Key" key)))))
+            (url-copy-file (concat url "client/boot.el") file)))
+        (load (if (file-exists-p file) file "nm-boot") nil t)
+        (nm-boot))
+    (error (message "nm-boot: %s" (error-message-string err)))))
+;; nm-boot end

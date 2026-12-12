@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""The proxy of a box seat (docs/custom-roles.md): an HTTP CONNECT proxy on port 8888 that lets
+through only port 443 of the hosts given as arguments (`*.example.com` is any subdomain). Standard
+library only: nothing to install, so /nix stays read-only here. One line per decision on stdout
+(the container's log) and, with EGRESS_LOG set, appended to that file (the box's log directory)."""
+import asyncio
+import fnmatch
+import os
+import random
+import socket
+import struct
+import sys
+import time
+
+PATTERNS = [p.lower() for p in sys.argv[1:]]
+LOG = os.environ.get("EGRESS_LOG")
+# The nameservers to ask (comma separated). The container's own resolver is aardvark of the box's
+# internal network, which answers container names only; without this the system resolver is used.
+DNS = [s for s in os.environ.get("EGRESS_DNS", "").split(",") if s]
+
+
+def skip_name(msg, i):
+    """The offset after the (possibly compressed) name at offset I."""
+    while msg[i]:
+        if msg[i] & 0xC0 == 0xC0:
+            return i + 2
+        i += msg[i] + 1
+    return i + 1
+
+
+def query_a(host, server):
+    """The IPv4 addresses of HOST from one UDP query to SERVER (recursion desired)."""
+    qid = random.getrandbits(16)
+    name = b"".join(bytes([len(p)]) + p.encode("idna") for p in host.rstrip(".").split(".")) + b"\0"
+    with socket.socket(socket.AF_INET6 if ":" in server else socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(3)
+        s.sendto(struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + name + struct.pack(">HH", 1, 1), (server, 53))
+        msg = s.recv(4096)
+    rid, flags, qd, an = struct.unpack(">HHHH", msg[:8])
+    if rid != qid or flags & 0x000F:
+        raise OSError(f"{server}: rcode {flags & 0x000F} for {host}")
+    i = 12
+    for _ in range(qd):
+        i = skip_name(msg, i) + 4
+    out = []
+    for _ in range(an):
+        i = skip_name(msg, i)
+        rtype, _, _, size = struct.unpack(">HHIH", msg[i:i + 10])
+        i += 10
+        if rtype == 1 and size == 4:
+            out.append(socket.inet_ntoa(msg[i:i + 4]))
+        i += size
+    return out
+
+
+async def resolve(host):
+    """HOST as an address to dial: asked of DNS in turn when set, else left to the system resolver."""
+    errors = []
+    for server in DNS:
+        try:
+            if found := await asyncio.to_thread(query_a, host, server):
+                return found[0]
+            errors.append(f"{server}: no address")
+        except OSError as e:
+            errors.append(str(e))
+    if DNS:
+        raise OSError(f"{host} not resolved: {'; '.join(errors)}")
+    return host
+
+
+def allowed(host):
+    host = host.lower().rstrip(".")
+    return any(fnmatch.fnmatchcase(host, p) if p.startswith("*.") else host == p for p in PATTERNS)
+
+
+def say(line):
+    print(line, flush=True)
+    if LOG:
+        try:
+            with open(LOG, "a") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+
+def log(verdict, target, peer):
+    say(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {verdict} {target} from {peer}")
+
+
+async def pipe(r, w):
+    try:
+        while data := await r.read(65536):
+            w.write(data)
+            await w.drain()
+    except ConnectionError:
+        pass
+    finally:
+        w.close()
+
+
+async def refuse(cw, status):
+    cw.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n".encode())
+    await cw.drain()
+    cw.close()
+
+
+async def handle(cr, cw):
+    peer = (cw.get_extra_info("peername") or ("?",))[0]
+    target = "-"
+    try:
+        head = await asyncio.wait_for(cr.readuntil(b"\r\n\r\n"), 30)
+        method, target, _ = head.split(b"\r\n", 1)[0].decode("latin-1").split(" ", 2)
+        host, _, port = target.rpartition(":")
+        if method != "CONNECT" or port != "443" or not allowed(host):
+            log("deny", target, peer)
+            return await refuse(cw, "403 Forbidden")
+        ur, uw = await asyncio.wait_for(asyncio.open_connection(await resolve(host), 443), 30)
+    except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as e:
+        log(f"fail:{type(e).__name__}: {e}", target, peer)
+        return await refuse(cw, "502 Bad Gateway")
+    log("allow", target, peer)
+    cw.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+    await asyncio.gather(pipe(cr, uw), pipe(ur, cw))
+
+
+async def main():
+    server = await asyncio.start_server(handle, "0.0.0.0", 8888)
+    say(f"egress: allowing {' '.join(PATTERNS) or 'nothing'}")
+    async with server:
+        await server.serve_forever()
+
+
+asyncio.run(main())

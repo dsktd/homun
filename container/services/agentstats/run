@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# agentstats: how agents improve the system, as agents.sqlite for Grafana's Agents: improvements
+# dashboard (the graphs service). Every 5 minutes it reads the launcher's main, errwatch,
+# tasks/links.jsonl, the tracker, the work tree and the merge-queue spool, and usage.sqlite for the
+# Usage forecast dashboard. No port.
+set -u
+cd "$(dirname "$0")" || exit
+exec python3 -I ./collect.py loop

@@ -1,0 +1,83 @@
+;;; neomoon-stage-governor-test.el --- ERT for the governor panel -*- lexical-binding: t -*-
+;; emacs --batch -L container/emacs -L container/emacs/widgetry -l tests/el/neomoon-stage-governor-test.el -f ert-run-tests-batch-and-exit
+(require 'ert)
+(require 'neomoon-stage-governor)
+
+(defmacro neomoon-stage-governor-test--with (&rest body)
+  `(let* ((neomoon-stage-dir (file-name-as-directory (make-temp-file "stage" t)))
+          (neomoon-stage-scenes (make-hash-table :test #'equal))
+          (neomoon-stage-bindings (make-hash-table :test #'equal))
+          (neomoon-stage-bind--times (make-hash-table :test #'equal))
+          (neomoon-stage-bind--born (make-hash-table :test #'equal))
+          (widgetry-scene--bound (make-hash-table :test #'equal))
+          (widgetry-scene--last (make-hash-table :test #'equal))
+          (widgetry-scene-backend 'text)
+          (neomoon-stage-bind--dirty nil) (neomoon-stage-bind--no-timer t)
+          (neomoon-stage-governor--pending nil) (neomoon-clock--clients nil))
+     (cl-letf (((symbol-function 'neomoon-clock-dirty) #'ignore))
+       (unwind-protect
+           (progn (dolist (kv '(("stage.budget.actual" . 0.1) ("stage.budget.target" . 0.078)
+                                ("stage.usage.5h" . 0.33) ("stage.budget.agents" . 1)
+                                ("stage.budget.slots" . 8) ("stage.budget.advice" . "+8 slots")
+                                ("stage.usage.7d_days" . [0.05 0.5 0.95])))
+                    (puthash (car kv) (cdr kv) neomoon-stage-bindings))
+                  ,@body)
+         (dolist (b (buffer-list))
+           (when (string-prefix-p "*stage " (buffer-name b)) (kill-buffer b)))
+         (delete-directory neomoon-stage-dir t)))))
+
+(ert-deftest neomoon-stage-governor-is-scene-kinds ()
+  (neomoon-stage-governor-test--with
+    (neomoon-stage-validate (neomoon-stage-governor-spec))
+    (pcase-let ((`(,gauge ,arc ,slots ,area) (widgetry-scene-read (neomoon-stage-governor--scene))))
+      ;; The scale ends at 12.5%: the larger (actual) at 80%, the target at 62.4%; warn, ahead
+      (should (eq 'gauge (widgetry-scene-node-kind gauge)))
+      (should (< (abs (- 0.8 (widgetry-scene-node-to gauge))) 1e-6))
+      (should (< (abs (- 0.624 (widgetry-scene-node-mark gauge))) 1e-6))
+      (should (eq 'warn (widgetry-scene-node-colour gauge)))
+      (should (equal "7d  10.0% ahead   +2.2 · to  12.5%" (widgetry-scene-node-label gauge)))
+      (should (eq 'arc (widgetry-scene-node-kind arc)))
+      (should (equal "1/8" (widgetry-scene-amount slots)))
+      (should (= 8 (length (widgetry-scene-node-samples area)))))
+    (let ((text (neomoon-stage-text (neomoon-stage-governor-spec))))
+      (should (string-match-p "7d  10.0% ahead .* 80%" text))
+      (should (string-match-p "5h .* 33%" text))
+      (should (string-match-p "+8 slots" text)))))
+
+(ert-deftest neomoon-stage-governor-top-line-is-the-verdict ()
+  (neomoon-stage-governor-test--with
+    (should-not (neomoon-stage-governor--ontrack))
+    (puthash "stage.budget.ontrack" '((projected . 437) (by . "Sat 20:00") (verdict . "too fast") (runs_out . "Thu 13:00"))
+             neomoon-stage-bindings)
+    (should (string-match-p "TOO FAST  .* 437% by Sat 20:00 .* runs out Thu 13:00"
+                            (neomoon-stage-text (neomoon-stage-governor-spec))))))
+
+(ert-deftest neomoon-stage-governor-moves-in-place ()
+  (neomoon-stage-governor-test--with
+    (let (queued)
+      (cl-letf (((symbol-function 'run-at-time) (lambda (&rest a)
+                   (when (eq (nth 2 a) #'neomoon-stage-governor--show-now) (push a queued)))))
+        (neomoon-stage-governor-show)
+        (with-current-buffer (neomoon-stage-render (neomoon-stage-scene neomoon-stage-governor-id))
+          (let ((size (buffer-size)) (lines (count-lines (point-min) (point-max))))
+            (neomoon-stage-publish "stage.budget.actual" 0.5)
+            (neomoon-stage-publish "stage.budget.target" 0.2)
+            (neomoon-stage-publish "stage.budget.agents" 5)
+            (neomoon-stage-publish "stage.usage.7d_days" [0.1 0.2])
+            (should-not queued)
+            (should (= size (buffer-size)))
+            (should (= lines (count-lines (point-min) (point-max))))
+            ;; actual 0.5, target 0.2: the scale ends at 62.5%, the gauge at 80%
+            (should (string-search "7d  50.0% ahead  +30.0 · to  62.5%" (buffer-string)))
+            (should (string-match-p " 80%" (buffer-string)))
+            (neomoon-stage-publish "stage.budget.target" 0.6)
+            (should (string-search "7d  50.0% behind -10.0 · to  75.0%" (buffer-string)))
+            (should (= size (buffer-size)))
+            (should (string-match-p "5/8" (buffer-string)))))
+        (neomoon-stage-publish "stage.budget.advice" "-2 slots")
+        (should (= 1 (length queued)))))))
+
+(ert-deftest neomoon-stage-governor-slots-span-the-row ()
+  (neomoon-stage-governor-test--with
+    (should (= (widgetry-scene-node-width (nth 2 (widgetry-scene-read (neomoon-stage-governor--scene))))
+               (cdr (widgetry-scene--limit :width))))))

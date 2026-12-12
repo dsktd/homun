@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""neom-ert-nightly: every ERT test file singly (its own Emacs, as the gate runs a focused set), at low
+priority. Records `ert_nightly_files`, `ert_nightly_failed` and one `ert_nightly_file_failed` row per failing
+file (label file) in the metrics store, and asks the mechanic once (claude-mechanic-request repair) for each
+file that passed the last night and fails now. Last night's result is <dir>/ert-nightly.json
+(MECHANIC_DIR, default ~/claude/.services/mechanic). Started daily by container/mechanic/watch."""
+
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+BIN = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(BIN)
+
+
+def files():
+    return sorted(glob.glob(f"{ROOT}/tests/el/*-test.el") + glob.glob(f"{ROOT}/container/emacs/widgetry/test/*-test.el"))
+
+
+def run_file(path):
+    """Failing test names of PATH ([] when it passes; a crash or timeout is one entry)."""
+    try:
+        p = subprocess.run(["nice", "-n", "19", f"{BIN}/neom-ert", path], capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        return ["timeout"]
+    if not p.returncode:
+        return []
+    return sorted(set(re.findall(r"^ +FAILED +(\S+)$", p.stdout + p.stderr, re.M))) or [f"exit {p.returncode}"]
+
+
+def nightly(paths, runner, state, record, alarm):
+    """Run RUNNER on PATHS; STATE is last night's {rel path: failing tests}; RECORD(name, value, labels), ALARM(msg)."""
+    now = {}
+    for path in paths:
+        now[os.path.relpath(path, ROOT)] = runner(path)
+    broke = {f: t for f, t in now.items() if t and f in state and not state[f]}
+    record("ert_nightly_files", len(now), {})
+    record("ert_nightly_failed", sum(1 for t in now.values() if t), {})
+    for f, t in now.items():
+        if t:
+            record("ert_nightly_file_failed", len(t), {"file": f})
+    if broke:
+        alarm("ert-nightly: passed last night, fails now: " + "; ".join(f"{f} ({', '.join(t[:3])})" for f, t in sorted(broke.items()))[:440])
+    return now
+
+
+def main():
+    sys.path.insert(0, f"{ROOT}/container")
+    import neomoon_findings
+
+    path = os.path.join(os.environ.get("MECHANIC_DIR") or os.path.expanduser("~/claude/.services/mechanic"), "ert-nightly.json")
+    try:
+        with open(path) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    rows = []
+    now = nightly(
+        files(), run_file, state, lambda n, v, labels: rows.append((n, v, labels)),
+        lambda msg: subprocess.run([f"{BIN}/claude-mechanic-request", "repair", msg], check=False),
+    )
+    neomoon_findings.record(rows)
+    with open(path + ".tmp", "w") as f:
+        json.dump(now, f)
+    os.replace(path + ".tmp", path)
+
+
+if __name__ == "__main__":
+    main()

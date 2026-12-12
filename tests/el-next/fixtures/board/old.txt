@@ -1,0 +1,7 @@
+Manager |  |  |  |  |  |  | – | ◌ contain… |
+🧮 Manager |  | opus 5.5 | 10h | █▊░░░  36% | ◆▪◆▪▪▪▪▪▪▪▪◆◆▪ |  | – | ● main | ● text
+ Behaviour agent · no pick yet, 0/6 an hour, next 09:47 |  |  | 498998h |  |  |  | – | ● cmd |
+ neomoon-next step 5: sources + board › | implementer | sonnet 5.5 | 2m | ▌░░░░  10% | ▪▪▪▪▪▪▪▪▪▪✗▪▪▪ |  16.5k ↑ 144/s | – | ● implemen… | ● bash
+ neomoon-next step 4: input › | implementer | sonnet 5.5 | 2m | ▊░░░░  14% | ▪▪▪▪✗▪▪✗▪▪▪▪▪▪ |  17.1k ↑ 199/s | – | ● implemen… | ● edit
+Mechanic |  |  |  |  |  |  | – | ◌ contain… |
+🔧 Mechanic |  |  | 84h |  | ············▪▪ |  | – | ● main | ● text

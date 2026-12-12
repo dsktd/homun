@@ -1,0 +1,3 @@
+#!/bin/sh
+# neomoon-doctor on PATH in the containers: the health checks, one script beside this directory
+exec nu "$(dirname "$0")/../homun-doctor" "$@"

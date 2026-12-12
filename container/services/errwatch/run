@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+# errwatch: one deduplicated, rate-limited `error` alarm to the manager per new error from the
+# host units' journal (host/status.json), a crashed container service (its log's exit lines)
+# or the Emacs daemon (emacs/errors.jsonl). State for the Work page: errwatch/state.json. No port.
+set -u
+cd "$(dirname "$0")" || exit
+exec python3 -I ./watch.py loop

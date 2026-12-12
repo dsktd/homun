@@ -1,0 +1,31 @@
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+List the files
+
+⟦tool toolu_11 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_12 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_13 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a19/0 open⟧
+session  22:51
+Listed it three times.
+
+⟦turn u2 open⟧
+You  22:52
+Again please
+
+⟦tool toolu_21 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_22 closed⟧
+ $ ls -l   # List ✓ 3 lines
+⟦tool toolu_23 closed⟧
+ $ ls -l   # List ✓ 3 lines
+
+⟦text a29/0 open⟧
+session  22:52
+Listed it three times again.

@@ -1,0 +1,5 @@
+{
+  "about": "What the new tree's client (container/emacs-next/nm-shim.el) adds to its hello: the kinds made from its handler tables, and the schema it was written against. tests/el-next/nm-shim-test.el checks the client says exactly this; the owner's tests check this client is sent nothing else and needs no notice.",
+  "kinds": ["snapshot", "delta.set", "delta.append", "delta.add", "delta.remove", "ack", "error", "notice"],
+  "schema": 1
+}

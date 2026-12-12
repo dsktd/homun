@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""neomoon-track: run a long command as a `cmd` task on the task list.
+
+  neomoon-track [--title T] [--after S] [--log FILE] [--] CMD [ARG...]
+
+The command runs as it would alone: same input, output, colours (a pty when this is a terminal)
+and exit code. While it runs, the task `cmd-<name>-<epoch>-<pid>` holds its start (so its elapsed
+time), its last output line as the note, and its progress when a line of a known tool says one:
+cargo's build bar, nix's `[3/10 built]` and derivation count, test runners (cargo test, ERT,
+pytest), rsync and pv. It ends done or failed with `{exit, last}`.
+
+A command shorter than --after seconds (default 5) leaves no task. NEOMOON_TASK_ITEM files the
+task under a tracker item. Never fails the command: a missing door only loses the report.
+"""
+
+import fcntl
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import termios
+import time
+import tty
+from pathlib import Path
+
+DOOR = Path(__file__).resolve().parent.parent / "neomoon-task"
+EVERY = 3.0  # seconds between two updates of the task
+NOTE_MAX = 200
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[=>]")
+
+
+# --- the parsers: (line, state) -> {done, total[, current][, eta_s]} or None ----------------------
+# STATE is the parser's own dict, kept for the run. A parser answers only when it knows the total.
+
+
+def clock_s(text):
+    """Seconds of `1:02:03` or `02:03`."""
+    seconds = 0
+    for part in text.split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds
+
+
+def parse_cargo(line, state):
+    """`Building [==>  ] 12/345: syn, serde` (cargo's bar, on a terminal); `Compiling x v1` names the crate."""
+    bar = re.search(r"Building\s+\[[=> ]*\]\s+(\d+)/(\d+)(?::\s*(.*))?", line)
+    if bar:
+        state["done"], state["total"] = int(bar.group(1)), int(bar.group(2))
+        names = (bar.group(3) or "").split(",")[0].split("(")[0].strip().rstrip(".")
+        if names:
+            state["current"] = names
+    else:
+        crate = re.match(r"\s*(?:Compiling|Checking)\s+(\S+) v\d", line)
+        if not crate or "total" not in state:
+            return None
+        state["current"] = crate.group(1)
+    return dict(state)
+
+
+def parse_nix(line, state):
+    """`[3/10 built, ...]` (nix's bar), or `these 12 derivations will be built:` then each `building '...drv'`."""
+    bar = re.search(r"\[(?:\d+ copied, )?(\d+)/(\d+) built\b", line)
+    if bar:
+        state["done"], state["total"] = int(bar.group(1)), int(bar.group(2))
+        return dict(state)
+    plan = re.match(r"\s*th(?:is|ese) (?:(\d+) )?derivations? will be built:", line)
+    if plan:
+        state.update(done=0, total=int(plan.group(1) or 1), started=0)
+        return {k: state[k] for k in ("done", "total")}
+    build = re.match(r"\s*building '/nix/store/[0-9a-z]{32}-(.+?)\.drv'", line)
+    if build and "started" in state:
+        # a derivation starts when the ones before it are built (one at a time; more with --max-jobs)
+        state["started"] += 1
+        state["done"] = min(max(state["done"], state["started"] - 1), state["total"])
+        state["current"] = build.group(1)
+        return {k: state[k] for k in ("done", "total", "current")}
+    return None
+
+
+def parse_tests(line, state):
+    """cargo test (`running 12 tests`, `test a::b ... ok`), ERT (`passed  3/12  name`), pytest (`[ 45%]`)."""
+    ert = re.match(r"\s*(?:passed|FAILED|skipped)\s+(\d+)/(\d+)\s+(\S+)", line)
+    if ert:
+        return {"done": int(ert.group(1)), "total": int(ert.group(2)), "current": ert.group(3)}
+    plan = re.match(r"running (\d+) tests?$", line)
+    if plan:
+        state["total"] = state.get("total", 0) + int(plan.group(1))
+        state.setdefault("done", 0)
+        return dict(state) if state["total"] else None
+    one = re.match(r"test (\S+) \.\.\. (?:ok|FAILED|ignored)", line)
+    if one and state.get("total"):
+        state["done"] = min(state["done"] + 1, state["total"])
+        state["current"] = one.group(1)
+        return dict(state)
+    pytest = re.search(r"(?:PASSED|FAILED|SKIPPED|ERROR|[.FEsx])\s+\[\s*(\d+)%\]$", line)
+    if pytest:
+        return {"done": int(pytest.group(1)), "total": 100}
+    return None
+
+
+def parse_rsync(line, _state):
+    """`1,234,567  45%  1.20MB/s  0:00:12 (xfr#3, to-chk=7/20)`: the files checked, else the percent."""
+    row = re.match(r"\s*[\d,.]+[KMGTP]?\s+(\d+)%\s+\S+/s\s+(\d+:\d\d(?::\d\d)?)(.*)", line)
+    if not row:
+        return None
+    left = re.search(r"\b(?:to|ir)-chk=(\d+)/(\d+)", row.group(3))
+    if left:
+        return {"done": int(left.group(2)) - int(left.group(1)), "total": int(left.group(2))}
+    return {"done": int(row.group(1)), "total": 100, "eta_s": clock_s(row.group(2))}
+
+
+def parse_pv(line, _state):
+    """`1.2GiB 0:00:10 [ 100MiB/s] [====>    ] 45% ETA 0:00:12`."""
+    row = re.search(r"\d+:\d\d:\d\d \[.*?/s\] \[[=> ]*\]\s+(\d+)%(?: ETA (\d+:\d\d(?::\d\d)?))?", line)
+    if not row:
+        return None
+    return {"done": int(row.group(1)), "total": 100, **({"eta_s": clock_s(row.group(2))} if row.group(2) else {})}
+
+
+PARSERS = (("cargo", parse_cargo), ("nix", parse_nix), ("tests", parse_tests), ("rsync", parse_rsync), ("pv", parse_pv))
+
+
+class Output:
+    """The command's output as lines: the last one, and the progress the parsers read from them."""
+
+    def __init__(self):
+        self.rest = {}  # fd -> the text after its last line end
+        self.states = {name: {} for name, _ in PARSERS}
+        self.last = self.progress = None
+
+    def feed(self, data, source=0):
+        text = self.rest.get(source, "") + data.decode(errors="replace")
+        *lines, self.rest[source] = re.split(r"[\r\n]+", text)
+        for line in lines:
+            self.line(line)
+
+    def flush(self):
+        for source in list(self.rest):
+            self.line(self.rest.pop(source))
+
+    def line(self, raw):
+        line = ANSI.sub("", raw).rstrip()
+        if not line.strip():
+            return
+        self.last = " ".join(line.split())[:NOTE_MAX]
+        for name, parse in PARSERS:
+            found = parse(line, self.states[name])
+            if found:
+                self.progress = {k: found[k] for k in ("done", "total", "current", "eta_s") if k in found}
+                return
+
+
+# --- the task -------------------------------------------------------------------------------------
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9._-]+", "-", text.lower()).strip("-")[:24] or "cmd"
+
+
+class Task:
+    """The record of one run, written through the door; nothing here can fail the command."""
+
+    def __init__(self, argv, title=None, log=None):
+        self.argv, self.log = argv, log
+        self.id = f"cmd-{slug(Path(argv[0]).name)}-{int(time.time())}-{os.getpid()}"
+        self.title = title or " ".join(argv)[:80]
+        self.started, self.wrote, self.proc = False, {}, None
+
+    def door(self, *args, wait=True):
+        try:
+            self.settle()
+            self.proc = subprocess.Popen([sys.executable, str(DOOR), *args], stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            if wait:
+                self.settle()
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def settle(self):
+        """Wait for the call before, so the record never gets two writes out of order."""
+        if self.proc:
+            try:
+                self.proc.wait(timeout=30)
+            except subprocess.SubprocessError:
+                pass
+            self.proc = None
+
+    def start(self):
+        resume = json.dumps({"kind": "cmd", "argv": self.argv, "cwd": os.getcwd()})
+        owner = os.environ.get("CLAUDE_ROLE")
+        self.door("start", self.id, "cmd", self.title, "pid", str(os.getpid()), *(["owner", owner] if owner else []),
+                  *(["log", self.log] if self.log else []), "resume", resume)
+        self.started = True
+
+    def update(self, output):
+        if not self.started or (self.proc and self.proc.poll() is None):
+            return
+        self.settle()
+        fields = []
+        for field, value in (("note", output.last), ("progress", output.progress)):
+            if value is not None and value != self.wrote.get(field):
+                self.wrote[field] = dict(value) if isinstance(value, dict) else value
+                fields += [field, value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))]
+        if fields:
+            self.door("update", self.id, *fields, wait=False)
+
+    def end(self, code, output):
+        if not self.started:
+            return
+        self.settle()
+        self.update(output)
+        result = {"exit": code, **({"last": output.last} if output.last else {}),
+                  **({"cancelled": True} if code in (130, 143) else {})}
+        self.door("end", self.id, "done" if code == 0 else "failed", json.dumps(result))
+
+
+# --- running --------------------------------------------------------------------------------------
+
+
+def write_all(fd, data):
+    while data:
+        try:
+            data = data[os.write(fd, data):]
+        except OSError:
+            return
+
+
+def exit_code(status):
+    return 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+
+
+def spawn(argv):
+    """Start ARGV; (pid, {fd to read: fd to copy to}, the terminal state to restore or None)."""
+    if os.isatty(0) and os.isatty(1):
+        import pty
+        size = fcntl.ioctl(1, termios.TIOCGWINSZ, b"\0" * 8)
+        pid, master = pty.fork()
+        if pid == 0:
+            try:
+                os.execvp(argv[0], argv)
+            except OSError as err:
+                os.write(2, f"neomoon-track: {argv[0]}: {err.strerror}\n".encode())
+                os._exit(127)
+        fcntl.ioctl(master, termios.TIOCSWINSZ, size)
+        saved = termios.tcgetattr(0)
+        tty.setraw(0)
+        return pid, {master: 1, 0: master}, saved
+    try:
+        child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as err:
+        sys.stderr.write(f"neomoon-track: {argv[0]}: {err.strerror}\n")
+        sys.exit(127)
+    return child.pid, {child.stdout.fileno(): 1, child.stderr.fileno(): 2, "keep": child}, None
+
+
+def run(argv, task, after=5.0, log=None):
+    began = time.monotonic()
+    output, mark = Output(), 0.0
+    pid, copies, saved = spawn(argv)
+    keep = copies.pop("keep", None)  # the pipes close with the Popen object
+    sinks = [log] if log else []
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda s, _f: os.kill(pid, s))
+    if saved is None:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # the terminal sends Ctrl-C to the command too
+    outputs = [fd for fd, to in copies.items() if to in (1, 2)]
+    try:
+        while outputs:
+            try:
+                ready, _, _ = select.select(list(copies), [], [], 1.0)
+            except InterruptedError:
+                continue
+            for fd in ready:
+                try:
+                    data = os.read(fd, 65536)
+                except OSError:  # a pty's master fails with EIO when the command has ended
+                    data = b""
+                if not data:
+                    del copies[fd]
+                    if fd in outputs:
+                        outputs.remove(fd)
+                    continue
+                write_all(copies[fd], data)
+                if fd in outputs:
+                    output.feed(data, fd)
+                    for sink in sinks:
+                        sink.write(data)
+                        sink.flush()
+            now = time.monotonic()
+            if not task.started and now - began >= after:
+                task.start()
+            if now - mark >= EVERY:
+                mark = now
+                task.update(output)
+    finally:
+        if saved is not None:
+            termios.tcsetattr(0, termios.TCSADRAIN, saved)
+    output.flush()
+    code = exit_code(os.waitpid(pid, 0)[1]) if keep is None else keep.wait()
+    code = 128 - code if code < 0 else code
+    task.end(code, output)
+    return code
+
+
+USAGE = "usage: neomoon-track [--title T] [--after S] [--log FILE] [--] CMD [ARG...]"
+
+
+def main(argv):
+    opts = {"--title": None, "--after": "5", "--log": None}
+    while argv and argv[0] in opts and len(argv) > 1:
+        opts[argv[0]] = argv[1]
+        argv = argv[2:]
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip() if argv else USAGE, file=sys.stdout if argv else sys.stderr)
+        return 0 if argv else 2
+    try:
+        after = float(opts["--after"])
+    except ValueError:
+        sys.stderr.write(USAGE + "\n")
+        return 2
+    log = None
+    if opts["--log"]:
+        try:
+            log = open(opts["--log"], "ab")
+        except OSError as err:
+            sys.stderr.write(f"neomoon-track: no log: {err}\n")
+    task = Task(argv, opts["--title"],str(Path(opts["--log"]).resolve()) if log else None)
+    return run(argv, task, after, log)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

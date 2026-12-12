@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+# neomoon-iroh: the Neomoon gateway over iroh, for a remote client that is on no shared network
+# (docs/iroh-tunnel.md; the source is src/ here). The iroh connection is the login: a client
+# whose node id is a line of `allowed` here is that device, any other node is refused, and what
+# comes in goes to the gateway's tunnel socket only, never to the proxy. Nothing here listens on
+# TCP and iroh's UDP socket stays in the container (no port relay). Shipped disabled.
+#   allowed   <node id> <device> [readonly] [secrets] [approve] [alarms], one client a line
+#   secret    this node's key (0600, made on the first run)
+#   ticket    what the client's `dumbpipe connect-tcp` takes; node-id is this node's id
+# The binary is built here with Nix's Rust on the first start and when the source differs from
+# the one it was built from (minutes the first time; target/ and cargo/ keep the build).
+set -u
+cd "$(dirname "$0")" || exit
+umask 077
+bin=bin/neomoon-iroh
+now=$(cat Cargo.toml Cargo.lock src/*.rs | sha256sum)
+if ! "$bin" id >/dev/null 2>&1 || [ "$now" != "$(cat bin/built-from 2>/dev/null)" ]; then
+	mkdir -p bin
+	CARGO_HOME=$PWD/cargo nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc -c \
+		cargo build --release --locked --target-dir "$PWD/target" || exit
+	cp target/release/neomoon-iroh "$bin.new" && mv "$bin.new" "$bin" || exit
+	printf '%s\n' "$now" >bin/built-from
+fi
+[ -e allowed ] || printf '# <node id> <device> [readonly] [secrets] [approve] [alarms]\n' >allowed
+exec "$bin"

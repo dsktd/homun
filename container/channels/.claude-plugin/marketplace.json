@@ -1,0 +1,13 @@
+{
+  "name": "homun",
+  "owner": {
+    "name": "homun"
+  },
+  "plugins": [
+    {
+      "name": "homun",
+      "source": "./homun",
+      "description": "Neomoon's channels and tools for every role's session"
+    }
+  ]
+}

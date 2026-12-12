@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# docs: serves the `tasks` and `inbox` documents in the session shim's socket form, read only, on
+# ~/claude/.services/docs/<name>.sock (mode 0600). The gateway relays them to a device as
+# GET /state/tasks and /state/inbox. No port.
+set -u
+exec homund session docs "$(dirname "$0")"

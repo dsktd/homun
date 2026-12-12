@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# ask: Neomoon's quick side question (serve.py: a Unix socket `sock` here, HTTP, POST / only).
+# Runs in the manager's container, the one with a Claude Code sign-in; Neomoon's container
+# reaches the socket over the shared ~/claude and never sees a credential.
+set -u
+cd "$(dirname "$0")" || exit
+command -v python3 >/dev/null || flock /tmp/claude-nix-profile.lock nix profile install --profile /nix/var/nix/profiles/default nixpkgs#python3 || exit
+exec python3 -I ./serve.py

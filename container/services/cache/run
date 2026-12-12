@@ -1,0 +1,22 @@
+#!/usr/bin/env sh
+# cache: harmonia on 127.0.0.1:PORT serving /nix/store as a binary cache, signed with
+# secret.key (made on the first start by `nix-store --generate-binary-cache-key`, mode 0600,
+# never printed). public.key is the key hosts trust. The proxy exposes it at /cache/ behind its
+# basic auth. bin/neom-release's "warm cache" step fills the store with the host closures and
+# keeps them alive with GC roots under roots/.
+set -u
+cd "$(dirname "$0")" || exit
+if [ ! -f secret.key ]; then
+	umask 077
+	nix shell nixpkgs#nix -c nix-store --generate-binary-cache-key neomoon-lan-1 secret.key.new public.key.new >/dev/null || exit
+	mv -f secret.key.new secret.key && mv -f public.key.new public.key
+fi
+chmod 600 secret.key
+[ -f public.key ] || { echo 'cache: public.key missing; remove secret.key to make a new pair' >&2; exit 1; }
+mkdir -p roots
+cat >config.toml <<C
+bind = "127.0.0.1:${PORT:-5000}"
+sign_key_paths = ["$PWD/secret.key"]
+priority = 30
+C
+CONFIG_FILE=$PWD/config.toml exec nix shell nixpkgs#harmonia -c harmonia-cache

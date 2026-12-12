@@ -1,0 +1,22 @@
+{
+  "changes": {
+    "body": "{\"subjects\":[\"01-02 first change\"]}\n",
+    "status": 200,
+    "type": "application/json"
+  },
+  "client": {
+    "body": "765e23ea25362bfd580fb3d67b7ce8de5fde34546b623e1dffef95b65059caca claude-a.el 20\n(provide 'claude-a)\n\nec51675212813576b44fa9730eff5631305d052d701d83f0a18fadb995143f0f claude-b.el 20\n(provide 'claude-b)\n\n",
+    "status": 200,
+    "type": "application/octet-stream"
+  },
+  "files": {
+    "body": "ec51675212813576b44fa9730eff5631305d052d701d83f0a18fadb995143f0f claude-b.el 20\n(provide 'claude-b)\n\n",
+    "status": 200,
+    "type": "application/octet-stream"
+  },
+  "manifest": {
+    "body": "765e23ea25362bfd580fb3d67b7ce8de5fde34546b623e1dffef95b65059caca claude-a.el 20\nec51675212813576b44fa9730eff5631305d052d701d83f0a18fadb995143f0f claude-b.el 20\n",
+    "status": 200,
+    "type": "application/octet-stream"
+  }
+}

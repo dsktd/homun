@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+# ntfy: phone notifications for pending approvals and the answers tapped on them (ntfy.py).
+# Runs in Neomoon's container (`only`), the one that may write approve/answers.
+set -u
+cd "$(dirname "$0")" || exit
+umask 077
+# A host without a topic (no conf) has no phone push: stay idle, no crash loop; Neomoon
+# sees the same file missing and never writes the outbox
+if [ ! -f conf ]; then echo "ntfy: no conf, idle" >&2; exec sleep infinity; fi
+exec python3 -E -s ./ntfy.py

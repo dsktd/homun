@@ -1,0 +1,46 @@
+#!/bin/sh
+# homun-golden [update] [<dir>]: render the board, a transcript fixture and a lit state chip in
+# `emacs -Q --batch' (no network, no daemon) and compare their text, faces and line prefixes with
+# tests/golden/render.txt of <dir> (default: this checkout). `update' re-records that file; read the
+# diff before committing it. Checks that need no snapshot (one board table, folds that restore the
+# collapsed transcript, a lit chip with foreground != background) fail on their own.
+# The Emacs is NEOMOON_GATE_EMACS, else the one `homun-gate' uses. Exit: 0 same, 1 differs or failed.
+set -eu
+update=0
+if [ "${1:-}" = update ]; then update=1; shift; fi
+root=$(cd "${1:-$(dirname "$0")/..}" && pwd)
+emacs=${NEOMOON_GATE_EMACS:-${HOMUN_GATE_EMACS:-}}
+if [ -z "$emacs" ]; then
+    emacs=$(python3 -c '
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("gate", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("gate", l)); l.exec_module(m)
+from pathlib import Path
+print(m.suite_emacs(Path(sys.argv[2])))' "$(dirname "$0")/homun-gate" "$root")
+fi
+tmp=$(mktemp -d /var/tmp/homun-golden-XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+cd "$root"
+[ -n "${NEOMOON_GOLDEN_UPDATE:-${HOMUN_GOLDEN_UPDATE:-}}" ] && update=1
+mkdir "$tmp/out"
+HOME=$tmp/home GOLDEN_OUT=$tmp/render.txt GOLDEN_DIR=$tmp/out "$emacs" -Q --batch \
+    -L container/emacs -L container/emacs/widgetry -L container/emacs/apps -l tests/golden/golden.el || exit 1
+# the fixture dumps: tests/el/golden/{transcript,board,compose}/*.txt and chips-contrast.txt
+dumps="transcript board compose chips-contrast.txt"
+if [ "$update" = 1 ]; then
+    cp "$tmp/render.txt" tests/golden/render.txt
+    # the fixtures (*.jsonl) sit beside their dumps (*.txt): only dumps are replaced
+    for d in $dumps; do rm -f "tests/el/golden/$d"/*.txt; done
+    (cd "$tmp/out" && cp -r --parents $dumps "$root/tests/el/golden/")
+    echo "tests/golden/render.txt and the dumps in tests/el/golden recorded"
+    exit 0
+fi
+bad=0
+diff -u tests/golden/render.txt "$tmp/render.txt" || bad=1
+for f in $(cd "$tmp/out" && find $dumps -type f | sort); do
+    diff -u "tests/el/golden/$f" "$tmp/out/$f" || bad=1
+done
+for f in $(find $(for d in $dumps; do echo "tests/el/golden/$d"; done) -name '*.txt' | sort); do
+    [ -e "$tmp/out/${f#tests/el/golden/}" ] || { echo "baseline without a dump: $f"; bad=1; }
+done
+[ "$bad" = 0 ] || { echo "golden render differs (bin/homun-golden update, or NEOMOON_GOLDEN_UPDATE=1, re-records it)"; exit 1; }

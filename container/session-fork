@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""session-fork: copy a session's transcript into a new session, cut before one user message.
+
+  session-fork cut <transcript.jsonl> <user-uuid>   print the new session id
+  session-fork request <role>                       act on ~/claude/.services/<role>/rewind
+
+`cut` writes <new-id>.jsonl beside the transcript: every line before the user message
+<user-uuid>, with sessionId set to the new id. Lines that point past the cut (a
+last-prompt, summary or file-history-snapshot naming an entry that is not kept) and the
+queue-operation lines just before the message are dropped. The original is only read.
+Conversation only: file checkpoints are not carried over.
+
+`request` (run by start.sh's watcher) reads the request file Neomoon wrote, a JSON
+{"uuid": ...}, removes it, finds the role's pinned transcript, cuts it and pins the new
+id in ~/.claude/<role>-session (temp file, rename). It prints the new id; start.sh then
+restarts claude, which resumes the pin.
+"""
+
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+STATE = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+SERVICES = Path.home() / "claude/.services"
+POINTERS = {"last-prompt": "leafUuid", "summary": "leafUuid"}
+
+
+class Refused(Exception):
+    """Why no fork is made."""
+
+
+def pointer(entry: dict) -> str | None:
+    """The entry uuid a metadata line refers to, if any."""
+    if entry.get("type") == "file-history-snapshot":
+        return entry.get("messageId")
+    key = POINTERS.get(entry.get("type"))
+    return entry.get(key) if key else None
+
+
+def cut_lines(lines: list[str], target: str, new_id: str) -> list[str]:
+    """The lines of a fork of LINES, cut before the user entry TARGET."""
+    entries = [json.loads(line) for line in lines if line.strip()]
+    at = next(
+        (
+            i
+            for i, e in enumerate(entries)
+            if e.get("uuid") == target and e.get("type") == "user"
+        ),
+        None,
+    )
+    if at is None:
+        raise Refused(f"no user message {target}")
+    kept = entries[:at]
+    while kept and kept[-1].get("type") == "queue-operation":
+        kept.pop()
+    uuids = {e["uuid"] for e in kept if e.get("uuid")}
+    out = []
+    for entry in kept:
+        ref = pointer(entry)
+        if ref and ref not in uuids:
+            continue
+        if "sessionId" in entry:
+            entry["sessionId"] = new_id
+        out.append(json.dumps(entry, ensure_ascii=False))
+    if not uuids:
+        raise Refused("nothing before that message")
+    return out
+
+
+def cut(transcript: Path, target: str) -> str:
+    new_id = str(uuid.uuid4())
+    lines = transcript.read_text().splitlines()
+    fork = transcript.with_name(new_id + ".jsonl")
+    tmp = fork.with_suffix(".tmp")
+    tmp.write_text("\n".join(cut_lines(lines, target, new_id)) + "\n")
+    tmp.rename(fork)
+    return new_id
+
+
+def pin(role: str, session: str) -> None:
+    path = STATE / f"{role}-session"
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(session + "\n")
+    tmp.rename(path)
+
+
+def request(role: str) -> str:
+    file = SERVICES / role / "rewind"
+    try:
+        target = json.loads(file.read_text())["uuid"]
+    finally:
+        file.unlink(missing_ok=True)
+    session = (STATE / f"{role}-session").read_text().strip()
+    found = sorted(STATE.glob(f"projects/*/{session}.jsonl"))
+    if not found:
+        raise Refused(f"no transcript for {session}")
+    new_id = cut(found[0], target)
+    pin(role, new_id)
+    return new_id
+
+
+def main(argv: list[str]) -> int:
+    try:
+        match argv:
+            case ["cut", transcript, target]:
+                print(cut(Path(transcript), target))
+            case ["request", role]:
+                print(request(role))
+            case _:
+                print(__doc__, file=sys.stderr)
+                return 2
+    except (Refused, OSError, ValueError, KeyError) as error:
+        print(f"session-fork: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

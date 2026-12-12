@@ -1,0 +1,10 @@
+(prompt "u1") prompt nil
+(tool "toolu_11") tool (prompt "u1")
+(tool "toolu_12") tool (prompt "u1")
+(tool "toolu_13") tool (prompt "u1")
+(text "a19" 0) text (prompt "u1")
+(prompt "u2") prompt nil
+(tool "toolu_21") tool (prompt "u2")
+(tool "toolu_22") tool (prompt "u2")
+(tool "toolu_23") tool (prompt "u2")
+(text "a29" 0) text (prompt "u2")

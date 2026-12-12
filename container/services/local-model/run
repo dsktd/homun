@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# local-model: every 5 s writes local-model/status.json (server up, busy, model, tok/s, who asks)
+# for the board's row, and removes it while the local model is undeclared or off. No port.
+exec python3 -I /opt/homun/cmd/neomoon-ask-local --status 5

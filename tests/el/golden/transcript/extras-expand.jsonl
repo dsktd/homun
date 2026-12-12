@@ -1,0 +1,2 @@
+{"type": "user", "uuid": "p1", "timestamp": "2026-11-18T03:51:22.000Z", "message": {"role": "user", "content": "Options?"}}
+{"type": "assistant", "uuid": "a1", "timestamp": "2026-11-18T03:51:25.000Z", "message": {"id": "m1", "content": [{"type": "text", "text": "Options:\n- alpha is first\n- beta is second\n"}]}}

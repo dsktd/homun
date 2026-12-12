@@ -1,0 +1,18 @@
+# The host signer (docs/ask-sign.md): the popup that allows or denies each open ask of askd, in
+# the graphical session. It refuses to start (exit 4) while a container could make input on the
+# desktop and then stays down, as after a bad command line (2) or in a container (3): the
+# terminal prompt is what is left. `neom host systemd add allow` fills in @SIGN@ (neomoon-sign).
+[Unit]
+Description=Neomoon's host signer: the popup that allows or denies a permission ask
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Environment=NEOMOON_ASK_STATE=%h/.local/state/neomoon/ask
+ExecStart=@SIGN@ watch
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2 3 4
+
+[Install]
+WantedBy=graphical-session.target

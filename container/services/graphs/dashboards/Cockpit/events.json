@@ -1,0 +1,194 @@
+{
+ "uid": "events",
+ "title": "Events",
+ "description": "The events table of usage-db: rate per hour by source and kind, and by scheduler alarm.",
+ "tags": [
+  "neomoon",
+  "operations"
+ ],
+ "schemaVersion": 39,
+ "editable": false,
+ "graphTooltip": 1,
+ "time": {
+  "from": "now-7d",
+  "to": "now"
+ },
+ "refresh": "1m",
+ "timezone": "America/New_York",
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "neomoon"
+   ],
+   "asDropdown": false,
+   "icon": "dashboard",
+   "title": "Dashboards",
+   "includeVars": false,
+   "keepTime": true,
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "type": "timeseries",
+   "title": "How often do events happen?",
+   "description": "Rows of usage.sqlite's events table per hour, by source and kind.",
+   "datasource": {
+    "type": "frser-sqlite-datasource",
+    "uid": "usage"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "frser-sqlite-datasource",
+      "uid": "usage"
+     },
+     "refId": "A",
+     "queryText": "select ts/3600*3600 as time, source || '/' || kind as event, count(*) / 1.0 as per_hour from events where ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1",
+     "rawQueryText": "select ts/3600*3600 as time, source || '/' || kind as event, count(*) / 1.0 as per_hour from events where ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1",
+     "queryType": "time series",
+     "timeColumns": [
+      "time"
+     ]
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 1,
+      "fillOpacity": 85,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "axisSoftMin": 0
+     },
+     "noValue": "no data",
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    },
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 8
+   },
+   "transformations": [
+    {
+     "id": "partitionByValues",
+     "options": {
+      "fields": [
+       "event"
+      ],
+      "naming": {
+       "asLabels": false
+      }
+     }
+    }
+   ],
+   "id": 1
+  },
+  {
+   "type": "timeseries",
+   "title": "Which scheduler alarms fire?",
+   "description": "Scheduler fires per hour by alarm name (the event's detail).",
+   "datasource": {
+    "type": "frser-sqlite-datasource",
+    "uid": "usage"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "frser-sqlite-datasource",
+      "uid": "usage"
+     },
+     "refId": "A",
+     "queryText": "select ts/3600*3600 as time, detail as alarm, count(*) / 1.0 as per_hour from events where source = 'scheduler' and kind = 'fire' and ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1",
+     "rawQueryText": "select ts/3600*3600 as time, detail as alarm, count(*) / 1.0 as per_hour from events where source = 'scheduler' and kind = 'fire' and ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1",
+     "queryType": "time series",
+     "timeColumns": [
+      "time"
+     ]
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "lineWidth": 1,
+      "fillOpacity": 85,
+      "showPoints": "never",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "normal",
+       "group": "A"
+      },
+      "axisSoftMin": 0
+     },
+     "noValue": "no data",
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    },
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 24,
+    "h": 8
+   },
+   "transformations": [
+    {
+     "id": "partitionByValues",
+     "options": {
+      "fields": [
+       "alarm"
+      ],
+      "naming": {
+       "asLabels": false
+      }
+     }
+    }
+   ],
+   "id": 2
+  }
+ ]
+}

@@ -1,0 +1,318 @@
+#!/usr/bin/env nu
+# The maintainer's release: one command from a finished main to a host-ready update.
+#
+#   homun release [dry-run]
+#
+# 1. publish Neomoon: one parentless squash commit of main's tree (Source-Rev trailer), force-pushed
+#    to origin and tangled, `history` moved to main; under the repair lease, refused when the tree
+#    is dirty; skipped when origin's main already has main's tree;
+# 2. bump the dotfiles pin (`just bump-homun`) and commit it on nixnixnix-history; skipped when the
+#    pin already is the Neomoon squash;
+# 3. publish the dotfiles the same way (squash of that tree onto nixnixnix, force-push to desocketed);
+#    skipped when desocketed's nixnixnix already has that tree;
+# 4. wait for the dotfiles CI run of the pushed commit (`gh run watch --exit-status`);
+# 5. report the conclusion of Neomoon's publish workflow run for the squash (never fatal);
+# 6. close the inbox issues the publish contains (`claude-report-inbox <inbox> publish-close <squash>`);
+# 7. print one summary line;
+# 8. warm the LAN cache (the `cache` service): build Neomoon's packages and each dotfiles host's
+#    home-manager activation package, GC roots under ~/claude/.services/cache/roots/<name>
+#    replaced per release; never fatal, skipped with an alarm under 100 GB free disk.
+# The release refuses to start when either checkout has uncommitted changes, and leaves the
+# dotfiles checkout on the branch it was on (also when a step fails).
+# A release killed half way is run again: every step checks whether it is done and continues with
+# the first that is not. `dry-run` prints these steps, marks the ones it would skip, and changes
+# nothing. Only Tally's container runs it (the pushes need the maintainer's tokens). The tools come
+# from the flake package `release` (`nix run .#release`), so nothing relies on the caller's PATH.
+#
+# Settings by environment (defaults in parentheses): NEOMOON_RELEASE_REPO (~/claude/_tools/homun),
+# NEOMOON_RELEASE_DOTFILES (~/claude/_tools/dotfiles), NEOMOON_RELEASE_DOTFILES_GH (desocketed/dotfiles),
+# NEOMOON_RELEASE_NEOMOON_GH (dsktd/homun), NEOMOON_RELEASE_INBOX (dsktd/homun-inbox),
+# NEOMOON_RELEASE_ORG_TOKEN ("<org>=<token file>"; dsktd=~/.config/gh/dsktd.token when that file exists).
+
+const BIN = path self | path dirname
+use ($BIN | path dirname | path join lib env2.nu)
+
+def cfg [name: string, old: string, fallback: string]: nothing -> string { env2 $name $old $fallback }
+
+def step [n: int, text: string] { print $"($n). ($text)" }
+
+def --wrapped git-in [dir: string, ...args: string]: nothing -> string {
+    let r = ^git -C $dir ...$args | complete
+    if $r.exit_code != 0 { error make {msg: $"git ($args | str join ' ') in ($dir): ($r.stderr | str trim)"} }
+    $r.stdout | str trim
+}
+
+# "<org>=<file>": NEOMOON_RELEASE_ORG_TOKEN, else dsktd's token file when it exists (its path may be
+# printed, its content never)
+def org-token []: nothing -> string {
+    let file = $env.HOME | path join .config gh dsktd.token
+    cfg NEOMOON_RELEASE_ORG_TOKEN HOMUN_RELEASE_ORG_TOKEN (if ($file | path exists) { $"dsktd=($file)" } else { "" })
+}
+
+# The git arguments that give `remote` credentials. A token has one resource owner: an org's
+# repositories need that org's token file, everything else the gh login.
+def creds [dir: string, remote: string]: nothing -> list<string> {
+    let url = ^git -C $dir remote get-url $remote | complete | get stdout | str trim
+    let org = org-token | split row "="
+    let helper = if ($org | length) == 2 and ($url | str contains $"github.com/($org.0)/") {
+        $"!f\(\) { echo username=x-access-token; printf 'password='; tr -d '\\n' < ($org.1); echo; }; f"
+    } else { '!gh auth git-credential' }
+    ["-c" "credential.helper=" "-c" $"credential.helper=($helper)"]
+}
+
+# Force-push one commit as `branch`
+def push [dir: string, remote: string, ref: string, branch: string] {
+    let r = ^git -C $dir ...(creds $dir $remote) push --force $remote $"($ref):refs/heads/($branch)" | complete
+    if $r.exit_code != 0 { error make {msg: $"push to ($remote) failed: ($r.stderr | str trim)"} }
+}
+
+# `remote`'s branch as it is now: {sha, tree}, or null when it cannot be fetched
+def remote-head [dir: string, remote: string, branch: string]: nothing -> any {
+    let r = ^git -C $dir ...(creds $dir $remote) fetch -q $remote $branch | complete
+    if $r.exit_code != 0 { return null }
+    {sha: (git-in $dir rev-parse FETCH_HEAD), tree: (git-in $dir rev-parse "FETCH_HEAD^{tree}")}
+}
+
+# The sha of origin's main when it already has main's tree, else ""
+def homun-published [repo: string]: nothing -> string {
+    let head = remote-head $repo origin main
+    if $head != null and $head.tree == (git-in $repo rev-parse "main^{tree}") { $head.sha } else { "" }
+}
+
+# Does the dotfiles pin (flake.lock on nixnixnix-history) name this Neomoon commit?
+def pin-is [dots: string, rev: string]: nothing -> bool {
+    if $rev == "" { return false }
+    try { (git-in $dots show nixnixnix-history:flake.lock | from json | get nodes.homun.locked.rev) == $rev } catch { false }
+}
+
+# The sha of desocketed's nixnixnix when it already has nixnixnix-history's tree, else ""
+def dots-published [dots: string]: nothing -> string {
+    let head = remote-head $dots desocketed nixnixnix
+    let want = try { git-in $dots rev-parse "nixnixnix-history^{tree}" } catch { return "" }
+    if $head != null and $head.tree == $want { $head.sha } else { "" }
+}
+
+# The conclusion of Neomoon's publish workflow run for `sha`, waiting a while for it to finish
+def publish-run [gh_repo: string, sha: string]: nothing -> string {
+    mut seen = "no run found"
+    for _ in 1..30 {
+        let runs = try { ^gh run list -R $gh_repo -L 10 --json databaseId,headSha,status,conclusion | from json } catch { [] }
+        let hit = $runs | where headSha == $sha
+        if ($hit | is-not-empty) {
+            let run = $hit | first
+            if $run.status == completed { return $"($run.conclusion) \(run ($run.databaseId))" }
+            $seen = $"($run.status) \(run ($run.databaseId))"
+        }
+        sleep 10sec
+    }
+    $"not finished: ($seen)"
+}
+
+# The guard: a force-push replaces what the remote has, so the remote's tree must be one this
+# history already has (the tree of a commit on `branch`, or the commit a Source-Rev trailer names).
+# Else somebody published work the history lacks; the verdict names the paths that differ.
+# -> {ok, text}
+def guard [dir: string, remote: string, rbranch: string, branch: string, label: string]: nothing -> record {
+    let head = remote-head $dir $remote $rbranch
+    if $head == null { return {ok: false, text: $"($label): cannot fetch ($remote) ($rbranch), refusing to overwrite it blind"} }
+    let want = try { git-in $dir rev-parse $"($branch)^{tree}" } catch { return {ok: false, text: $"($label): no branch ($branch) here"} }
+    let known = ^git -C $dir log --format=%T $branch | lines
+    let src = ^git -C $dir log -1 --format=%B $head.sha | complete | get stdout | lines
+        | where {|l| $l starts-with "Source-Rev: " } | each {|l| $l | str replace "Source-Rev: " "" | str trim }
+    let by_src = $src | is-not-empty
+        | do {|has| $has and (^git -C $dir merge-base --is-ancestor ($src | first) $branch | complete | get exit_code) == 0 } $in
+    if $head.tree in $known or $by_src {
+        return {ok: true, text: $"($label): ok, ($remote) ($rbranch) is a tree ($branch) has"}
+    }
+    let paths = ^git -C $dir diff --name-only $head.tree $want | complete | get stdout | lines | str join ", "
+    {ok: false, text: $"($label): REFUSED, ($remote) ($rbranch) \(($head.sha | str substring 0..11)) has a tree ($branch) never had; differing paths: ($paths | default '(unknown)'). Merge it into ($branch) first."}
+}
+
+# The leak check, the dotfiles .githooks/pre-commit rule applied to the tree about to be published:
+# no path of `branch`'s tree may be one the checkout's .gitignore lists (personal local files).
+# -> {ok, text}
+def leaks [dir: string, branch: string, label: string]: nothing -> record {
+    let files = try { git-in $dir ls-tree -r --name-only $branch } catch { return {ok: false, text: $"($label): no branch ($branch) here"} }
+    let bad = $files | ^git -C $dir check-ignore --no-index --stdin | complete | get stdout | str trim
+    if $bad == "" { return {ok: true, text: $"($label): ok, no ignored file in ($branch)"} }
+    {ok: false, text: $"($label): REFUSED, ($branch) contains ignored local files: ($bad | lines | str join ', ')"}
+}
+
+def guards [repo: string, dots: string]: nothing -> list<record> {
+    [(guard $repo origin main main Homun) (guard $dots desocketed nixnixnix nixnixnix-history dotfiles)
+     (leaks $repo main Neomoon) (leaks $dots nixnixnix-history dotfiles)]
+}
+
+def main [mode?: string] {
+    if $mode not-in [null dry-run guard] { print -e "usage: homun release [dry-run|guard]"; exit 2 }
+    if $mode == guard {
+        let repo = cfg NEOMOON_RELEASE_REPO HOMUN_RELEASE_REPO ($env.HOME | path join claude _tools homun)
+        let dots = cfg NEOMOON_RELEASE_DOTFILES HOMUN_RELEASE_DOTFILES ($env.HOME | path join claude _tools dotfiles)
+        let g = guards $repo $dots
+        $g | each {|v| print $v.text }
+        if ($g | any {|v| not $v.ok }) { exit 1 }
+        return
+    }
+    let dry = $mode == dry-run
+    let repo = cfg NEOMOON_RELEASE_REPO HOMUN_RELEASE_REPO ($env.HOME | path join claude _tools homun)
+    let dots = cfg NEOMOON_RELEASE_DOTFILES HOMUN_RELEASE_DOTFILES ($env.HOME | path join claude _tools dotfiles)
+    let gh_repo = cfg NEOMOON_RELEASE_DOTFILES_GH HOMUN_RELEASE_DOTFILES_GH desocketed/dotfiles
+    let homun_gh = cfg NEOMOON_RELEASE_NEOMOON_GH HOMUN_RELEASE_HOMUN_GH dsktd/homun
+    let inbox = cfg NEOMOON_RELEASE_INBOX HOMUN_RELEASE_INBOX dsktd/homun-inbox
+    let lease = ($BIN | path join homun-lease)
+    let token = org-token | split row "="
+    let token_note = if ($token | length) == 2 { $"; token file for ($token.0): ($token.1)" } else { "" }
+
+    if $dry {
+        let sq = homun-published $repo
+        let bumped = pin-is $dots $sq
+        let published = if $bumped { dots-published $dots } else { "" }
+        let skip = {|done: bool| if $done { "skip, already done: " } else { "" }}
+        step 1 $"(do $skip ($sq != ''))publish Neomoon: squash the tree of ($repo) main, push to origin and tangled under the lease, history follows main($token_note)"
+        step 2 $"(do $skip $bumped)bump: just bump-homun in ($dots), commit 'homun: pin to the latest publish' on nixnixnix-history"
+        step 3 $"(do $skip ($published != ''))squash the dotfiles onto nixnixnix and force-push to desocketed"
+        step 4 $"gh run watch --exit-status for the dotfiles run of the pushed commit in ($gh_repo)"
+        step 5 $"report the conclusion of the publish workflow run of the squash in ($homun_gh) \(not fatal)"
+        step 6 $"claude-report-inbox ($inbox) publish-close <homun squash>"
+        step 7 "print: released Neomoon <squash> / dotfiles <sha>, CI passed"
+        step 8 $"warm cache \(not fatal, after the CI wait): nix build Neomoon's neom-follow and deps plus each dotfiles host's activationPackage, GC roots in (cache-dir | path join roots); skipped with a cache-skipped alarm under 100 GB free"
+        for v in (guards $repo $dots) { print $"guard: ($v.text)" }
+        print "dry-run: nothing was pushed"
+        return
+    }
+
+    for d in [$repo $dots] {
+        if (git-in $d status --porcelain --untracked-files=no) != "" { error make {msg: $"($d) has uncommitted changes"} }
+    }
+    if (git-in $repo branch --show-current) != main { error make {msg: $"($repo) is not on main"} }
+
+    # The release moves the dotfiles checkout between its two branches: it goes back to the one it
+    # was on, also when a step fails
+    let orig = git-in $dots branch --show-current
+    try { release-run $repo $dots $gh_repo $homun_gh $inbox } catch {|e|
+        restore-branch $dots $orig
+        error make {msg: $e.msg}
+    }
+    restore-branch $dots $orig
+}
+
+# Check out `branch` again in `dir`
+def restore-branch [dir: string, branch: string] {
+    if $branch != "" and (git-in $dir branch --show-current) != $branch { git-in $dir checkout -q $branch | ignore }
+}
+
+const CACHE_MIN_FREE_GB = 100
+
+# The cache service's directory (NEOMOON_RELEASE_CACHE overrides it)
+def cache-dir []: nothing -> string {
+    cfg NEOMOON_RELEASE_CACHE NEOMOON_RELEASE_CACHE ($env.HOME | path join claude .services cache)
+}
+
+# Free disk space of the Nix store's filesystem, in GB
+def free-gb []: nothing -> int {
+    ^python3 -c 'import shutil; print(shutil.disk_usage("/nix/store").free >> 30)' | into int
+}
+
+# Step 8: build what the hosts will fetch, so the LAN cache (the `cache` service) serves it.
+# Neomoon's packages as the dotfiles pin names them, and each dotfiles host's home-manager
+# activation package. Each result is a GC root in <cache>/roots/<name>, replaced per release
+# (a root of the previous release goes when its name is built again). Idempotent; below
+# CACHE_MIN_FREE_GB of free disk it builds nothing and alarms the manager.
+def warm-cache [dots: string, src_gh: string, squash: string] {
+    let roots = cache-dir | path join roots
+    let free = free-gb
+    if $free < $CACHE_MIN_FREE_GB {
+        ^neom-msg send manager cache-skipped $"warm cache skipped: ($free) GB free, under ($CACHE_MIN_FREE_GB) GB" | complete | ignore
+        print $"8. warm cache skipped: ($free) GB free"
+        return
+    }
+    mkdir $roots
+    let sys = "x86_64-linux"
+    let targets = ["neom-follow" "deps"] | each {|p| {name: $"neomoon-($p)", ref: $"github:($src_gh)/($squash)#packages.($sys).($p)"} }
+    let hosts = ^nix eval --json $"git+file://($dots)?ref=nixnixnix#homeConfigurations" --apply builtins.attrNames | from json
+        | each {|h| {name: $"host-($h)", ref: $"git+file://($dots)?ref=nixnixnix#homeConfigurations.($h).activationPackage"} }
+    mut failed = []
+    for t in ($targets | append $hosts) {
+        let r = ^nix build --out-link ($roots | path join $t.name) $t.ref | complete
+        if $r.exit_code != 0 { $failed = ($failed | append $t.name) }
+    }
+    if ($failed | is-not-empty) {
+        ^neom-msg send manager cache-warm-failed $"warm cache: could not build ($failed | str join ', ')" | complete | ignore
+        print $"8. warm cache: failed for ($failed | str join ', ')"
+    } else {
+        print $"8. warm cache: (($targets | length) + ($hosts | length)) roots in ($roots)"
+    }
+}
+
+# Steps 0 to 8 of a real release
+def release-run [repo: string, dots: string, gh_repo: string, homun_gh: string, inbox: string] {
+    let lease = ($BIN | path join homun-lease)
+
+    # 0. guard: nothing is pushed over work the histories lack
+    let bad = guards $repo $dots | where not ok
+    if ($bad | is-not-empty) { error make {msg: $"release refused, nothing pushed:\n($bad | get text | str join (char nl))"} }
+
+    # 1. Neomoon
+    let done = homun-published $repo
+    let squash = if $done != "" {
+        print $"1. skip: origin main ($done | str substring 0..11) already has main's tree"
+        $done
+    } else {
+        let taken = ^python3 $lease take manager publish | complete
+        if $taken.exit_code != 0 { error make {msg: "the repair lease is held; try again later"} }
+        let sq = try {
+            let src = git-in $repo rev-parse HEAD
+            let sq = git-in $repo commit-tree HEAD^{tree} -m Homun -m $"Source-Rev: ($src)"
+            for remote in [origin tangled] { push $repo $remote $sq main }
+            $sq
+        } catch {|e| ^python3 $lease release manager | complete | ignore; error make {msg: $e.msg} }
+        ^python3 $lease release manager | complete | ignore
+        $sq
+    }
+    git-in $repo branch -f history main | ignore
+
+    # 2. bump the pin
+    if (pin-is $dots $squash) {
+        print "2. skip: the dotfiles pin already is the Neomoon squash"
+    } else {
+        git-in $dots checkout nixnixnix-history | ignore
+        let r = do { cd $dots; ^nix shell nixpkgs#just -c just bump-homun | complete }
+        if $r.exit_code != 0 { error make {msg: $"just bump-homun failed: ($r.stderr | str trim)"} }
+        git-in $dots commit -a -m "homun: pin to the latest publish" | ignore
+    }
+
+    # 3. publish the dotfiles
+    let pushed = dots-published $dots
+    let dsha = if $pushed != "" {
+        print $"3. skip: desocketed nixnixnix ($pushed | str substring 0..11) already has the dotfiles tree"
+        $pushed
+    } else {
+        git-in $dots checkout nixnixnix | ignore
+        git-in $dots reset -q --soft (git-in $dots commit-tree nixnixnix-history^{tree} -m "Home-manager configuration") | ignore
+        git-in $dots reset -q --hard HEAD | ignore
+        push $dots desocketed HEAD nixnixnix
+        git-in $dots rev-parse HEAD
+    }
+
+    # 4. CI: the run of that commit appears a moment after the push
+    mut id = ""
+    for _ in 1..30 {
+        let runs = ^gh run list -R $gh_repo -b nixnixnix -L 5 --json databaseId,headSha | from json
+        let hit = $runs | where headSha == $dsha
+        if ($hit | is-not-empty) { $id = ($hit | first | get databaseId | into string); break }
+        sleep 10sec
+    }
+    if $id == "" { error make {msg: $"no CI run for ($dsha | str substring 0..11) appeared in ($gh_repo)"} }
+    let w = ^gh run watch $id -R $gh_repo --exit-status | complete
+    if $w.exit_code != 0 { error make {msg: $"the dotfiles CI run ($id) did not pass; the publish stands, hosts do not follow it"} }
+
+    # 5. Neomoon's own publish workflow: reported, never fatal
+    print $"5. Neomoon publish workflow: (publish-run $homun_gh $squash)"
+
+    # 8. warm the LAN cache: never fatal
+    try { warm-cache $dots $homun_gh $squash } catch {|e| print $"8. warm cache failed \(not fatal): ($e.msg)" }
+
+    # 6. inbox, 7. summary
+    ^python3 ($BIN | path join claude-report-inbox) $inbox publish-close $squash | complete | ignore
+    print $"released Neomoon ($squash | str substring 0..11), dotfiles ($dsha | str substring 0..11), CI passed; hosts follow within the hour"
+}

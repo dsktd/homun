@@ -1,0 +1,14 @@
+apiVersion: 1
+datasources:
+  # The metrics store: one table metrics(ts, name, labels json, value) that every writer appends to
+  # (neomoon_findings.record in Python, the neomoon-metric command in sh and Nu). WAL: a mode=ro
+  # reader still creates the -shm file beside it, so its directory stays writable.
+  - name: metrics
+    uid: metrics
+    type: frser-sqlite-datasource
+    access: proxy
+    editable: false
+    jsonData:
+      pathPrefix: "file:"
+      path: ${METRICS_DB}
+      pathOptions: "mode=ro"

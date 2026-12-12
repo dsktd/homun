@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Check the models Claude Code offers against the usage-db price table and the pinned model IDs.
+
+claude-models [--changed]
+Source: GET /v1/models of the Anthropic API with the key file the haiku service already uses
+(HAIKU_KEY_FILE, default ~/.config/anthropic/api.key; HAIKU_API for the host). No other credential.
+Reports, one line:
+  new      a model the API lists that no price-table family is a prefix of (usage would cost 0)
+  retired  an ID pinned in the repository (outside tests and the price table) that no listed model matches
+Price-table rows of older models stay: old usage samples still need them.
+--changed prints the line only when it differs from the last one printed (state in
+${CLAUDE_MODELS_STATE:-~/claude/.services/digest/models.json}); nothing when all is well or the API
+cannot be reached. Without it the line (or "models: ok") is always printed.
+Env: CLAUDE_MODELS_PRICES (path of import.nu), CLAUDE_MODELS_ROOT (repository to scan for pins).
+"""
+
+import json
+import os
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(os.environ.get("CLAUDE_MODELS_ROOT") or Path(__file__).resolve().parents[1])
+PRICES = Path(os.environ.get("CLAUDE_MODELS_PRICES") or ROOT / "container/services/usage-db/import.nu")
+KEY_FILE = Path(os.environ.get("HAIKU_KEY_FILE") or Path.home() / ".config/anthropic/api.key")
+API = os.environ.get("HAIKU_API", "https://api.anthropic.com")
+STATE = Path(
+    os.environ.get("CLAUDE_MODELS_STATE")
+    or Path(os.environ.get("CLAUDE_SERVICES_DIR") or Path.home() / "claude/.services") / "digest/models.json"
+)
+ID = re.compile(r"claude-(?:opus|sonnet|haiku|fable)-[0-9][-0-9a-z]*")
+SKIP_DIRS = {".git", "tests", "target", "__pycache__", "node_modules"}
+
+
+def listed():
+    """Model IDs the API lists, or None when it cannot be asked."""
+    try:
+        key = KEY_FILE.read_text().strip()
+        ids, after = [], ""
+        while True:
+            req = urllib.request.Request(
+                f"{API}/v1/models?limit=100{after}",
+                headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+            )
+            with urllib.request.urlopen(req, timeout=20) as r:
+                page = json.load(r)
+            ids += [m["id"] for m in page["data"]]
+            if not page.get("has_more"):
+                return ids
+            after = f"&after_id={page['last_id']}"
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def families():
+    return set(ID.findall(PRICES.read_text()))
+
+
+def pins():
+    found = set()
+    for base, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in files:
+            path = Path(base, name)
+            if path == PRICES:
+                continue
+            try:
+                found.update(ID.findall(path.read_text()))
+            except (OSError, UnicodeDecodeError):
+                continue
+    return found
+
+
+def report(ids):
+    fams = families()
+    new = sorted(i for i in ids if not any(i.startswith(f) for f in fams))
+    retired = sorted(p for p in pins() if not any(i.startswith(p) for i in ids))
+    parts = []
+    if new:
+        parts.append("new " + ", ".join(new))
+    if retired:
+        parts.append("retired pins " + ", ".join(retired))
+    return "; ".join(parts)
+
+
+def main(argv):
+    ids = listed()
+    if ids is None:
+        if "--changed" not in argv:
+            print("models: unavailable")
+        return 0
+    line = report(ids)
+    if "--changed" in argv:
+        try:
+            last = json.loads(STATE.read_text()).get("line", "")
+        except (OSError, ValueError):
+            last = ""
+        if line == last:
+            return 0
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps({"line": line}))
+        if line:
+            print(line)
+        return 0
+    print(line or "models: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

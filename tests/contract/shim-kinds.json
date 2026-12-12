@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "hello": {
+    "kinds": "the kinds the client has a handler for; absent: every kind is sent",
+    "schema": "the schema version the client was written against"
+  },
+  "unsupported": "unsupported: please update",
+  "kinds": [
+    {
+      "kind": "snapshot",
+      "type": "snapshot",
+      "level": "essential",
+      "doc": "the whole document, with the cursor (epoch, seq) it stands at"
+    },
+    {
+      "kind": "delta.set",
+      "type": "delta",
+      "level": "essential",
+      "doc": "a delta that replaces the value at its path",
+      "op": "set"
+    },
+    {
+      "kind": "delta.append",
+      "type": "delta",
+      "level": "essential",
+      "doc": "a delta that appends to the string at its path",
+      "op": "append"
+    },
+    {
+      "kind": "delta.add",
+      "type": "delta",
+      "level": "essential",
+      "doc": "a delta that pushes onto the array at its path",
+      "op": "add"
+    },
+    {
+      "kind": "delta.remove",
+      "type": "delta",
+      "level": "essential",
+      "doc": "a delta that deletes the array element or object key at its path",
+      "op": "remove"
+    },
+    {
+      "kind": "ack",
+      "type": "ack",
+      "level": "essential",
+      "doc": "the answer to an input op, by its id"
+    },
+    {
+      "kind": "turn",
+      "type": "turn",
+      "level": "optional",
+      "doc": "the answer to `get turn`: one turn and its blocks"
+    },
+    {
+      "kind": "error",
+      "type": "error",
+      "level": "base",
+      "doc": "a request the owner could not take (not JSON, no hello, a version it does not speak)"
+    },
+    {
+      "kind": "notice",
+      "type": "notice",
+      "level": "base",
+      "doc": "a kind this client did not list was dropped: it should update"
+    }
+  ]
+}

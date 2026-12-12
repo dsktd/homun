@@ -1,0 +1,33 @@
+[
+  {
+    "name": "existing_work",
+    "lacks": "a check of git log / existing work first",
+    "when": "\\b(repo|repository|worktree|commit|branch|git)\\b",
+    "need": ["git log|existing work|already (done|exists|landed)|grep .*log|check .*first"]
+  },
+  {
+    "name": "lease",
+    "lacks": "the lease rule (read the lease first, wait if held, never overwrite)",
+    "when": "\\bhomun\\b|claude-wrapper|_tools/",
+    "need": ["\\blease\\b", "\\bwait|\\bheld\\b"],
+    "instead": "\\bhomun-land\\b"
+  },
+  {
+    "name": "docs",
+    "lacks": "a pointer to the repo's skill / AGENTS.md / docs",
+    "when": "\\b(repo|repository|worktree|commit|branch|git)\\b",
+    "need": ["skill|AGENTS\\.md|CLAUDE\\.md|README|\\bdocs?\\b"]
+  },
+  {
+    "name": "emacs",
+    "lacks": "the Emacs rule (the homun emacs MCP tools, never raw emacsclient)",
+    "when": "\\bemacs|cockpit|\\.el\\b|\\bert\\b",
+    "need": ["\\bmcp\\b|homun-emacs|no raw emacsclient|never raw emacsclient"]
+  },
+  {
+    "name": "trailers",
+    "lacks": "the no-Claude-trailers rule for commits",
+    "when": "\\bcommit",
+    "need": ["trailer|co-authored-by"]
+  }
+]

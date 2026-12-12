@@ -1,0 +1,11 @@
+{
+  "about": "A client from before the hello carried kinds (tracker 322): what it sends, line by line, and the type of the one line each gets back. An owner must keep answering exactly so, and send it every delta.",
+  "steps": [
+    {"send": {"op": "snapshot"}, "expect": "error"},
+    {"send": {"op": "hello", "v": [1]}, "expect": "snapshot"},
+    {"send": {"op": "snapshot"}, "expect": "snapshot"},
+    {"send": {"op": "get", "what": "turn", "id": "t0"}, "expect": "turn"},
+    {"send": {"op": "say", "id": "old-1", "text": "hi"}, "expect": "ack"},
+    {"send": {"op": "dance", "id": "old-2"}, "expect": "ack"}
+  ]
+}

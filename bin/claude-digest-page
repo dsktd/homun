@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""Write the digest page for the user: one phone-first HTML file about the user, not the commits.
+
+claude-digest-page [--since 24h] [--out FILE] [--now EPOCH]
+Writes FILE (default <services>/downloads/files/digest.html) plus an images dir beside it
+(digest-img/), and prints the path and, on a second line, the one-line push headline.
+No model call: everything comes from files and git, except the optional human-written notes
+<services>/digest/notes/<YYYY-MM-DD>.md, which win over the guesses when present:
+
+    # one-line headline            (optional, replaces the generated one)
+    ## <Project>                   (a name from PROJECTS)
+    new: what is new for you       (one line)
+    try: a step                    (repeat for several)
+    next: a next step              (repeat)
+    chip: needs your Update        (repeat; extra status chips)
+
+Sources: git logs of ~/claude/.bare/*.git and the evtc worktrees (last window), the newest
+design/morning-*.md ("Do first", "Decisions waiting"), the review inbox, the open tracker items
+(`tracker list state open`, matched by repo/tag), freeze-gaps.log and the phone's log.jsonl
+(per-hour bars), "A -> B" size/time pairs in commit messages (before/after bars) and recent PNGs
+in evtc-web-check (shrunk with ImageMagick when it is on PATH, else copied when small).
+Everything read from a file or a commit is escaped; nothing in it is trusted.
+Env: CLAUDE_ROOT (default ~/claude), DIGEST_TRACKER (command, default `tracker`).
+"""
+
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime
+
+ROOT = os.environ.get("CLAUDE_ROOT") or os.path.expanduser("~/claude")
+# name: (repo dirs under ROOT, tracker repo/tag words, "try it" steps)
+PROJECTS = {
+    "Neomoon": (
+        [".bare/homun.git", ".bare/claude-wrapper.git"],
+        ["homun", "neomoon", "context", "wrapper"],
+        [
+            "Phone: Settings, then Update (when the chip says needs your Update).",
+            "Desktop: `neom editor restart` loads Emacs changes.",
+        ],
+    ),
+    "Neomacs": ([".bare/neomacs.git"], ["neomacs"], ["`neom editor use b` tries the development slot."]),
+    "evtc": (
+        ["evtc-replay/main", "evtc-replay/evtclib"],
+        ["evtc"],
+        ["Open evtc web on the phone and load a kill from the list."],
+    ),
+    "yakin": ([".bare/yakin.git", ".bare/yakwm.git"], ["yakin", "yakwm"], ["`just ui` in the yakin worktree."]),
+    "yakvc": ([".bare/yakvc.git", ".bare/yakvc-relay.git"], ["yakvc"], []),
+    "friendSLOP": ([".bare/friendSLOP.git"], ["friendslop"], []),
+    "dotfiles": ([".bare/dotfiles.git"], ["dotfiles"], ["A home-manager switch on the host picks it up."]),
+}
+IMG_DIR_NAME = "digest-img"
+IMG_MAX = 250_000
+PAIR = re.compile(
+    r"(\d+(?:\.\d+)?)\s?(MB|kB|KB|GB|ms|s)?\s*(?:→|->)\s*~?(\d+(?:\.\d+)?)\s?(MB|kB|KB|GB|ms|s)\b"
+)
+
+
+def esc(text):
+    return html.escape(" ".join(str(text).split()))
+
+
+def inline(text):
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(text))
+
+
+def sh(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def parse_since(text):
+    m = re.fullmatch(r"(\d+)([hd])", text)
+    if not m:
+        raise SystemExit(f"--since {text!r}: expected like 24h or 2d")
+    return int(m[1]) * (3600 if m[2] == "h" else 86400)
+
+
+def commits(repo, since):
+    """([(epoch, subject, body)] on main (else HEAD) since the epoch, main is ahead of origin)."""
+    path = os.path.join(ROOT, repo)
+    if not os.path.isdir(path):
+        return [], False
+    has_main = sh(["git", "-C", path, "rev-parse", "--verify", "-q", "main"]).strip()
+    ref = "main" if has_main else "HEAD"
+    out = sh(["git", "-C", path, "log", ref, f"--since=@{since}", "--no-merges",
+              "--pretty=%x1e%ct%x1f%s%x1f%b"])
+    rows = []
+    for rec in out.split("\x1e")[1:]:
+        ts, subj, body = (rec.split("\x1f") + ["", ""])[:3]
+        rows.append((int(ts), subj.strip(), body.strip()))
+    ahead = sh(["git", "-C", path, "rev-list", "--count", f"origin/main..{ref}"]).strip()
+    return rows, ahead.isdigit() and int(ahead) > 0
+
+
+def hour_bins(stamps, now, hours):
+    bins = [0.0] * hours
+    for ts, weight in stamps:
+        i = int((now - ts) // 3600)
+        if 0 <= i < hours:
+            bins[hours - 1 - i] += weight
+    return bins
+
+
+def freeze_bins(now, hours):
+    stamps = []
+    for name in ("claude-neomacs", "emacs"):
+        path = os.path.join(ROOT, ".services", name, "freeze-gaps.log")
+        try:
+            with open(path) as f:
+                for line in f:
+                    m = re.search(r':at "([^"]+)"', line)
+                    if m:
+                        stamps.append((datetime.strptime(m[1], "%Y-%m-%dT%H:%M:%S%z").timestamp(), 1))
+        except (OSError, ValueError):
+            continue
+        if stamps:
+            break
+    return hour_bins(stamps, now, hours) if stamps else None
+
+
+HITCH_CAP_MS = 5000
+
+
+def hitch_bins(now, hours):
+    base = os.path.join(ROOT, ".services", "neomoon-gateway", "devices")
+    stamps = []
+    seen = set()
+    try:
+        devices = os.listdir(base)
+    except OSError:
+        return None
+    for dev in devices:
+        try:
+            with open(os.path.join(base, dev, "log.jsonl")) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                        if r.get("type") != "hitch":
+                            continue
+                        if (dev, r["time"], r.get("text")) in seen:  # a batch sent twice
+                            continue
+                        seen.add((dev, r["time"], r.get("text")))
+                        # a max above a minute is the phone asleep, not a hitch; one source
+                        # counts at most HITCH_CAP_MS a batch
+                        ms = sum(min(int(t), HITCH_CAP_MS)
+                                 for m, t in re.findall(r"max (\d+) ms, total (\d+) ms", r.get("text", ""))
+                                 if int(m) < 60000) / 1000
+                        when = datetime.strptime(r["time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                        stamps.append((when.timestamp(), ms))
+                    except (ValueError, KeyError, AttributeError):
+                        continue
+        except OSError:
+            continue
+    return hour_bins(stamps, now, hours) if stamps else None
+
+
+def morning():
+    """{"Do first": [...], "Decisions waiting": [...]} of the newest design/morning-*.md."""
+    d = os.path.join(ROOT, "design")
+    try:
+        names = sorted(n for n in os.listdir(d) if re.fullmatch(r"morning-.*\.md", n))
+    except OSError:
+        return {}
+    if not names:
+        return {}
+    found, cur = {}, None
+    with open(os.path.join(d, names[-1])) as f:
+        for raw in f.read().splitlines():
+            if raw.startswith("## "):
+                head = raw[3:].strip()
+                cur = next((n for n in ("Do first", "Decisions waiting") if head.startswith(n)), None)
+                if cur:
+                    found[cur] = []
+            elif cur and raw.strip():
+                if m := re.match(r"^\s*(?:[-*]|\d+\.)\s+(.*)", raw):
+                    found[cur].append(m[1].strip())
+                elif found[cur]:
+                    found[cur][-1] += " " + raw.strip()
+    return found
+
+
+def reviews():
+    path = os.path.join(ROOT, ".services", "reviews", "reviews.jsonl")
+    rows = []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("status") == "unread":
+                    rows.append(r)
+    except OSError:
+        pass
+    return sorted(rows, key=lambda r: r.get("date", ""), reverse=True)
+
+
+def tracker_open():
+    cmd = os.environ.get("DIGEST_TRACKER", "tracker").split()
+    try:
+        rows = json.loads(sh(cmd + ["list", "state", "open"]) or "[]")
+    except ValueError:
+        return []
+    return [r for r in rows if isinstance(r, dict) and r.get("title")]
+
+
+def tracker_for(rows, words):
+    def hit(r):
+        tags = [t.lower() for t in r.get("tags") or []]
+        return any(w in (r.get("repo") or "").lower() or w in tags for w in words)
+
+    found = sorted((r for r in rows if hit(r)), key=lambda r: (r.get("priority") or "Z", r.get("id", 0)))
+    return [f"#{r['id']} {r['title']}" for r in found[:3]]
+
+
+def notes(date):
+    """(headline, {project: {key: [lines]}}) of the manager's notes file for the date."""
+    path = os.path.join(ROOT, ".services", "digest", "notes", f"{date}.md")
+    head, out, cur = "", {}, None
+    try:
+        with open(path) as f:
+            for raw in f:
+                line = raw.strip()
+                if line.startswith("# "):
+                    head = line[2:].strip()
+                elif line.startswith("## "):
+                    cur = out.setdefault(line[3:].strip(), {})
+                elif cur is not None and (m := re.match(r"(new|try|next|chip):\s*(.+)", line)):
+                    cur.setdefault(m[1], []).append(m[2])
+    except OSError:
+        pass
+    return head, out
+
+
+def pairs(rows):
+    """Before/after bars from "A -> B unit" in commit text: [(label, before, after, unit)]."""
+    out = []
+    for _, subj, body in rows:
+        for text in (subj, body):
+            m = PAIR.search(text)
+            if m and m[2] in (None, m[4]):
+                out.append((subj, float(m[1]), float(m[3]), m[4]))
+                break
+        if len(out) == 4:
+            break
+    return out
+
+
+def screenshots(since, out_dir):
+    """Small copies of recent evtc-web-check phone PNGs next to the page: [relative path]."""
+    src = os.path.join(ROOT, "evtc-web-check")
+    try:
+        names = sorted(
+            (n for n in os.listdir(src)
+             if n.endswith(".png") and "412x915" in n and os.path.getmtime(os.path.join(src, n)) >= since),
+            key=lambda n: os.path.getmtime(os.path.join(src, n)),
+        )[-2:]
+    except OSError:
+        return []
+    shots, magick = [], shutil.which("magick") or shutil.which("convert")
+    for n in names:
+        os.makedirs(out_dir, exist_ok=True)
+        s, dst = os.path.join(src, n), os.path.join(out_dir, n)
+        if magick:
+            cmd = [magick, s, "-resize", "360x", "-strip", dst]
+            if subprocess.run(cmd, capture_output=True).returncode:
+                continue
+        elif os.path.getsize(s) <= IMG_MAX:
+            shutil.copyfile(s, dst)
+        else:
+            continue
+        shots.append(f"{IMG_DIR_NAME}/{n}")
+    return shots
+
+
+def bars_svg(bins, label, unit):
+    peak = max(bins) or 1
+    w, h, gap = 8, 40, 2
+    rects = ""
+    for i, v in enumerate(bins):
+        bh = max(1, v / peak * h) if v else 1
+        rects += (f'<rect x="{i * (w + gap)}" y="{h - bh:.1f}" width="{w}" height="{bh:.1f}" rx="1" '
+                  f'class="{"b" if v else "z"}"/>')
+    width = len(bins) * (w + gap)
+    return (f'<figure><svg viewBox="0 0 {width} {h}" role="img" aria-label="{esc(label)}">{rects}</svg>'
+            f"<figcaption>{esc(label)}: {sum(bins):.0f} {unit}</figcaption></figure>")
+
+
+def pair_bar(label, before, after, unit):
+    peak = max(before, after) or 1
+    return (f'<div class=pair><div class=pl>{esc(label)[:90]}</div>'
+            f'<div class=row><span>before</span><div class=track><i class=bef style="width:{before / peak * 100:.0f}%"></i></div><b>{before:g} {unit}</b></div>'
+            f'<div class=row><span>after</span><div class=track><i class=aft style="width:{after / peak * 100:.0f}%"></i></div><b>{after:g} {unit}</b></div></div>')
+
+
+def chip(text, kind=""):
+    return f'<span class="chip {kind}">{esc(text)}</span>'
+
+
+def collect(since_s, now):
+    since = now - since_s
+    date = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d")
+    note_head, note = notes(date)
+    trk = tracker_open()
+    cards, total, known = [], 0, set()
+    for name, (repos, words, steps) in PROJECTS.items():
+        rows, unpushed = [], False
+        for r in repos:
+            known.add(r)
+            got, up = commits(r, since)
+            rows += got
+            unpushed = unpushed or up
+        rows.sort(reverse=True)
+        n = note.get(name, {})
+        if rows or n:
+            cards.append(dict(name=name, rows=rows, unpushed=unpushed, note=n, steps=steps,
+                              next=tracker_for(trk, words)))
+            total += len(rows)
+    others = []
+    try:
+        for n in sorted(os.listdir(os.path.join(ROOT, ".bare"))):
+            if n.endswith(".git") and f".bare/{n}" not in known:
+                got, _ = commits(f".bare/{n}", since)
+                if got:
+                    others.append((n[:-4], len(got)))
+    except OSError:
+        pass
+    hours = min(24, max(1, since_s // 3600))
+    return dict(date=date, cards=cards, others=others, total=total, note_head=note_head,
+                hours=hours, since=since, now=now)
+
+
+def visual(c, shots, fz, ht):
+    """The chart, bars or screenshots of a project: html, or "" when it has none."""
+    out = []
+    if c["name"] == "Neomoon":
+        for bins, label, unit in ((fz, "Emacs freezes per hour", "freezes"), (ht, "Phone hitch seconds per hour", "s")):
+            if bins:
+                out.append(bars_svg(bins, label, unit))
+    out += [pair_bar(*p) for p in pairs(c["rows"])]
+    if shots and c["name"] == "evtc":
+        out.append("<div class=shots>" + "".join(
+            f'<img src="{esc(s)}" alt="evtc screenshot" loading=lazy>' for s in shots) + "</div>")
+    return "".join(out)
+
+
+def render_card(c, vis):
+    n, rows = c["note"], c["rows"]
+    chips = [chip("landed", "good")] if rows else []
+    if c["unpushed"]:
+        chips.append(chip("not pushed", "warn"))
+    chips += [chip(t, "warn" if re.search(r"your|wait", t, re.I) else "") for t in n.get("chip", [])]
+    tries = n.get("try") or ([] if n else c["steps"])
+    new = n.get("new", [])
+    out = [f"<section class=card><h2>{esc(c['name'])}</h2><div class=chips>{''.join(chips)}</div>"]
+    if new:
+        out.append(f"<p class=new>{esc(new[0])}</p>")
+    out.append(vis)
+    if tries:
+        out.append(f"<p class=try>Try: {inline(tries[0])}</p>")
+    more = ""
+    for title, items in (("More", new[1:] + tries[1:]), ("Next steps", n.get("next") or c["next"])):
+        if items:
+            more += f"<h3>{title}</h3><ul>" + "".join(f"<li>{inline(s)}</li>" for s in items) + "</ul>"
+    if rows:
+        more += (f"<h3>{len(rows)} commits</h3><ul class=subj>"
+                 + "".join(f"<li>{esc(s)}</li>" for _, s, _ in rows[:200]) + "</ul>")
+    if more:
+        out.append(f"<details><summary>More</summary>{more}</details>")
+    return "".join(out) + "</section>"
+
+
+def short(text, n=90):
+    """The first sentence or clause of text, without code and parentheses, cut to n
+characters at a word."""
+    text = re.sub(r"`[^`]*`|\([^()]*\)", "", text)
+    text = re.sub(r"\s+([,.;:?])", r"\1", " ".join(text.split()))
+    cut = re.split(r"(?<=[.?])\s| — ", text, maxsplit=1)[0].rstrip(" ,;:(")
+    if len(cut) <= n:
+        return cut
+    return cut[:n].rsplit(" ", 1)[0].rstrip(" ,;:(") + "…"
+
+
+def pending_questions():
+    """[(id, text, options)] of the questions waiting in ask/pending."""
+    d = os.path.join(ROOT, ".services", "ask", "pending")
+    out = []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        try:
+            with open(os.path.join(d, n)) as f:
+                q = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(q, dict) and q.get("id") and q.get("text"):
+            out.append((q["id"], q["text"], q.get("options") or []))
+    return out
+
+
+def pending_approvals(now):
+    """[(id, summary)] of permission requests with no answer that have not timed out."""
+    d = os.path.join(ROOT, ".services", "approve")
+    out = []
+    try:
+        names = sorted(os.listdir(os.path.join(d, "requests")))
+    except OSError:
+        return out
+    for n in names:
+        rid = n.removesuffix(".json")
+        if os.path.exists(os.path.join(d, "answers", rid)) or os.path.exists(os.path.join(d, "answers", n)):
+            continue
+        try:
+            with open(os.path.join(d, "requests", n)) as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if r.get("since", 0) + r.get("timeout", 0) > now:
+            out.append((rid, r.get("summary") or r.get("tool") or rid))
+    return out
+
+
+def card(d, mo, revs):
+    """The morning card's model (design/morning-card): decisions first, then up to three things to
+    try, then what happened in the window, the rest folded. Plain data for the `morning` document."""
+    decisions = [{"kind": "approval", "id": i, "text": t} for i, t in pending_approvals(d["now"])]
+    decisions += [{"kind": "question", "id": i, "text": t, "options": o} for i, t, o in pending_questions()]
+    decisions += [{"kind": "host", "text": x} for x in mo.get("Do first", [])]
+    decisions += [{"kind": "decide", "text": x} for x in mo.get("Decisions waiting", [])]
+    decisions += [{"kind": "review", "id": r.get("id", ""), "text": r.get("title") or r.get("summary") or ""}
+                  for r in revs]
+    tries = [{"project": c["name"], "text": t} for c in d["cards"] for t in c["note"].get("try", [])]
+    away = [{"project": c["name"], "commits": len(c["rows"]), "new": c["note"].get("new", []),
+             "chips": c["note"].get("chip", [])} for c in d["cards"]]
+    return {"v": 1, "date": d["date"], "headline": headline(d, mo, revs), "since": d["since"], "now": d["now"],
+            "decisions": decisions, "try": tries[:3],
+            "away": away, "folded": {"try": tries[3:], "next": {c["name"]: c["next"] for c in d["cards"] if c["next"]},
+                                     "others": [{"repo": n, "commits": k} for n, k in d["others"]]}}
+
+
+def waiting(mo, revs):
+    items = mo.get("Do first", []) + mo.get("Decisions waiting", [])
+    if not items and not revs:
+        return ""
+    out = "<section class='card wait'><h2>Waiting on you</h2>"
+    if revs:
+        out += f"<div class=chips>{chip(f'{len(revs)} unread reviews', 'warn')}</div>"
+    out += "<ul>" + "".join(f"<li>{inline(short(x))}</li>" for x in items[:3]) + "</ul>"
+    if len(items) > 3:
+        out += (f"<details><summary>{len(items) - 3} more</summary><ul>"
+                + "".join(f"<li>{inline(short(x))}</li>" for x in items[3:]) + "</ul></details>")
+    return out + "</section>"
+
+
+def headline(d, mo, revs):
+    if d["note_head"]:
+        return d["note_head"]
+    waits = len(mo.get("Decisions waiting", [])) + len(mo.get("Do first", []))
+    return f"{waits} things wait on you" if waits else "Nothing waits on you"
+
+
+STYLE = """<style>
+:root{color-scheme:dark;--bg:#14121a;--card:#1d1a26;--rule:#312c3f;--fg:#ece8f4;--mut:#a39cb5;--acc:#b79cff;--good:#6fd39a;--warn:#f2b85b;--bad:#ff8a7a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;padding:16px max(14px,env(safe-area-inset-right)) 48px max(14px,env(safe-area-inset-left))}
+main{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.date{color:var(--mut);font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+h1{font-size:clamp(22px,6.5vw,30px);line-height:1.2;margin:4px 0 0;text-wrap:balance}
+h2{font-size:19px;margin:0 0 6px}h3{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:14px 0 4px}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.wait{border-color:var(--warn)}.wait h2{color:var(--warn)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.chip{border:1px solid var(--rule);border-radius:999px;padding:1px 10px;font-size:13px;color:var(--mut)}
+.chip.good{color:var(--good);border-color:var(--good)}.chip.warn{color:var(--warn);border-color:var(--warn)}
+.new{margin:4px 0;font-size:17px}.try{margin:8px 0 0;color:var(--mut);font-size:14px}.also{color:var(--mut);font-size:14px;margin:0}
+ul,ol{margin:0;padding-left:22px}li{margin:5px 0}
+code{background:#2a2538;border-radius:4px;padding:0 4px;font-size:.9em}
+figure{margin:8px 0}svg{width:100%;height:56px;display:block}.b{fill:var(--acc)}.z{fill:var(--rule)}
+figcaption,.ax{font-size:12px;color:var(--mut)}
+.pair{margin:8px 0}.pl{font-size:13px;color:var(--mut)}.row{display:grid;grid-template-columns:48px 1fr auto;gap:8px;align-items:center;font-size:13px}
+.track{height:10px;background:var(--rule);border-radius:5px;overflow:hidden}.track i{display:block;height:100%}.bef{background:var(--bad)}.aft{background:var(--good)}
+.shots{display:flex;gap:8px;overflow-x:auto;margin-top:8px}.shots img{height:220px;border-radius:8px;border:1px solid var(--rule)}
+details{margin-top:10px}summary{cursor:pointer;color:var(--acc);padding:6px 0}.subj{font-size:13px;color:var(--mut)}
+footer{color:var(--mut);font-size:13px;text-align:center}
+</style>"""
+
+
+def page(d, fz, ht, mo, revs, shots):
+    body = [f"<header><div class=date>{esc(d['date'])}</div><h1>{esc(headline(d, mo, revs))}</h1></header>",
+            waiting(mo, revs)]
+    also = [n for n, _ in d["others"]]
+    for c in d["cards"]:
+        vis = visual(c, shots, fz, ht)
+        if c["note"] or vis:
+            body.append(render_card(c, vis))
+        else:
+            also.append(c["name"])
+    if also:
+        body.append(f"<p class=also>Also changed: {esc(', '.join(also))}</p>")
+    return ('<!doctype html><html lang=en><meta charset=utf-8>'
+            '<meta name=viewport content="width=device-width,initial-scale=1">'
+            f"<title>Digest {esc(d['date'])}</title>{STYLE}<main>{''.join(b for b in body if b)}</main></html>\n")
+
+
+def main(argv):
+    def arg(key, default):
+        return argv[argv.index(key) + 1] if key in argv and argv.index(key) + 1 < len(argv) else default
+
+    since_s = parse_since(arg("--since", "24h"))
+    now = int(arg("--now", time.time()))
+    out = arg("--out", os.path.join(ROOT, ".services", "downloads", "files", "digest.html"))
+    d = collect(since_s, now)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    shots = screenshots(d["since"], os.path.join(os.path.dirname(out), IMG_DIR_NAME))
+    mo, revs = morning(), reviews()
+    text = page(d, freeze_bins(now, d["hours"]), hitch_bins(now, d["hours"]), mo, revs, shots)
+    with open(out + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(out + ".tmp", out)
+    # the morning card's data, beside the digest's other outputs
+    cpath = arg("--card", os.path.join(ROOT, ".services", "digest", "card.json"))
+    os.makedirs(os.path.dirname(cpath), exist_ok=True)
+    with open(cpath + ".tmp", "w") as f:
+        json.dump(card(d, mo, revs), f, ensure_ascii=False, indent=1)
+    os.replace(cpath + ".tmp", cpath)
+    print(out)
+    print(headline(d, mo, revs))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,4 @@
+2 (claude-transcript-you-header claude-transcript-you-body)
+6 (claude-transcript-claude-header claude-transcript-claude-body)
+15 (claude-transcript-you-header claude-transcript-you-body)
+18 (claude-transcript-claude-header claude-transcript-claude-body)

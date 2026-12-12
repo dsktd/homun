@@ -1,0 +1,44 @@
+=== board ===
+
+  All clear · 2 running · w or RET: Work page
+Status  Task   
+All agents 
+other 
+● agent   Fix the gate 
+● agent   Write docs 
+--- faces and prefixes
+2: @0-45 face=shadow
+3: @0-6 face=(header-line header-line vtable) @6-8 face=header-line @8-12 face=(header-line header-line vtable) @12-15 face=header-line
+4: @0-11 face=claude-board-container
+5: @0-6 face=claude-board-container
+6: @0-1 face=(widgetry-status-pending vtable) @1-7 face=vtable @8-22 face=vtable
+7: @0-1 face=(widgetry-status-pending vtable) @1-7 face=vtable @8-20 face=vtable
+
+=== transcript ===
+session  project
+You  22:51
+Fix run.nu
+
+✎ run.nu  +1 −1 ✓ 1 line
+✎ run.nu  +1 −1 ✓ 1 line
+✎ run.nu  +1 −1 ✓ 1 line
+✎ run.nu  +1 −1 ✓ 1 line
+
+session  22:51
+Done.
+--- faces and prefixes
+1: @0-7 face=magit-section-heading
+2: lp="   " wp="   " @0-1 face=(claude-transcript-you-name claude-transcript-you-header claude-transcript-you-body) @1-3 face=(claude-transcript-you-name claude-transcript-you-header claude-transcript-you-body) @3-5 face=(claude-transcript-time claude-transcript-you-header claude-transcript-you-body) @5-10 face=(claude-transcript-time claude-transcript-you-header claude-transcript-you-body)
+3: lp="   " wp="   " @0-10 face=(claude-transcript-you-prompt claude-transcript-you-body)
+5: lp="┊ " wp="┊ " @0-15 face=claude-transcript-tool @16-24 face=claude-transcript-time
+6: lp="┊ " wp="┊ " @0-15 face=claude-transcript-tool @16-24 face=claude-transcript-time
+7: lp="┊ " wp="┊ " @0-15 face=claude-transcript-tool @16-24 face=claude-transcript-time
+8: lp="┊ " wp="┊ " @0-15 face=claude-transcript-tool @16-24 face=claude-transcript-time
+10: lp="   " wp="   " @0-1 face=(claude-transcript-claude-name claude-transcript-claude-header claude-transcript-claude-body) @1-7 face=(claude-transcript-claude-name claude-transcript-claude-header claude-transcript-claude-body) @7-9 face=(claude-transcript-time claude-transcript-claude-header claude-transcript-claude-body) @9-14 face=(claude-transcript-time claude-transcript-claude-header claude-transcript-claude-body)
+11: lp="   " wp="   " @0-5 face=claude-transcript-claude-body
+
+=== lit chip ===
+label " task "
+background #000000
+foreground #FFFFFF
+

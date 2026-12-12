@@ -1,0 +1,2 @@
+{"type": "user", "uuid": "p2", "timestamp": "2026-11-18T03:51:30.000Z", "message": {"role": "user", "content": "[expand a1#1] alpha is first"}}
+{"type": "assistant", "uuid": "a2", "timestamp": "2026-11-18T03:51:32.000Z", "message": {"id": "m2", "content": [{"type": "text", "text": "<!-- expands a1#1 -->\nAlpha means it comes first.\n- because of the order"}]}}

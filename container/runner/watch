@@ -1,0 +1,46 @@
+#!/usr/bin/env sh
+# The runner's wake-up. Started in the background by start.sh with the runner's session, it reads
+# only files on the shared mount and sends wake events to the runner's own bus inbox with
+# `homun-msg send runner`. Every $RUNNER_WATCH_INTERVAL seconds (5) it:
+#   - touches <dir>/watch-beat, so `claude-runner-request status` and the Manager see it alive;
+#   - sends one `job` event for each <dir>/inbox/<id>.md (bin/claude-runner-request) not announced
+#     yet, and again every 10 minutes while the job is still waiting (<dir>/watch-seen/<id> marks
+#     it, its mtime says when). A failed send leaves the mark unset, so the next pass retries.
+# <dir> is ${RUNNER_DIR:-~/claude/.services/runner}. The job text is never put in the event.
+#   watch        run until killed
+#   watch once   one pass, then exit (tests)
+export LC_ALL=C
+dir=${RUNNER_DIR:-$HOME/claude/.services/runner}
+interval=${RUNNER_WATCH_INTERVAL:-5}
+mkdir -p "$dir/inbox" "$dir/running" "$dir/reports" "$dir/watch-seen" || exit 1
+exec 9>>"$dir/watch.lock"
+flock -n 9 || {
+	echo "watch: another watch holds $dir/watch.lock" >&2
+	exit 1
+}
+
+pass() {
+	touch "$dir/watch-beat"
+	for f in "$dir"/inbox/*.md; do
+		[ -f "$f" ] || continue
+		id=${f##*/}
+		id=${id%.md}
+		mark="$dir/watch-seen/$id"
+		[ -z "$(find "$mark" -mmin -10 2>/dev/null)" ] || continue
+		homun-msg send runner job "job $id is waiting in the inbox" && touch "$mark"
+	done
+	for m in "$dir"/watch-seen/*; do
+		[ -e "$m" ] || continue
+		[ -e "$dir/inbox/${m##*/}.md" ] || rm -f "$m"
+	done
+}
+
+if [ "${1:-}" = once ]; then
+	pass
+	exit 0
+fi
+echo "watch: start $(date -u +%FT%TZ)"
+while :; do
+	pass
+	sleep "$interval"
+done

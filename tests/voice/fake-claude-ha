@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+# fake claude with tools: text "call <json>" runs the --settings PreToolUse hook, then the fake HA call
+# (appends to $HA_CALLS) only if the hook did not deny. Other text is echoed.
+import json, os, subprocess, sys
+a = sys.argv
+hook = json.loads(a[a.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+for line in sys.stdin:
+    t = json.loads(line)["message"]["content"]
+    if "call {" in t or "call_action {" in t:
+        call = json.loads(t[t.index("{"):])
+        ev = {"tool_name": "mcp__home-assistant__homeassistant__call_action", "tool_input": call}
+        out = subprocess.run(hook, shell=True, input=json.dumps(ev), capture_output=True, text=True).stdout
+        if "deny" in out:
+            r = "held"
+        else:
+            open(os.environ["HA_CALLS"], "a").write(json.dumps(call) + "\n")
+            r = "done"
+    else:
+        r = "You said " + t
+    print(json.dumps({"type": "result", "is_error": False, "result": r}), flush=True)

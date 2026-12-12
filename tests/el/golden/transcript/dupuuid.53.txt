@@ -1,0 +1,27 @@
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+Check the disk
+
+⟦text a1/0 open⟧
+session  22:51
+Checking the disk.
+
+⟦tool toolu_df closed⟧
+ $ df -h   # Disk use ✓ 1 line
+
+⟦text a3/0 open⟧
+session  22:51
+The disk is fine.
+
+⟦turn u2 open⟧
+You  23:00
+And the memory?
+
+⟦tool toolu_free closed⟧
+ $ free -m   # Memory use ✓ 1 line
+
+⟦text a5/0 open⟧
+session  23:00
+Memory is fine too.

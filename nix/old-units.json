@@ -1,0 +1,6 @@
+{
+  "neomoon-host.service": "homun-host.service",
+  "neomoon.service": "homun.service",
+  "neom-follow.service": "homun-follow.service",
+  "neom-follow.timer": "homun-follow.timer"
+}

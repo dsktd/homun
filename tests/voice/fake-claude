@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+# fake claude for the voice answerer: echoes each stream-json user message as a result
+import json, sys
+for line in sys.stdin:
+    t = json.loads(line)["message"]["content"]
+    print(json.dumps({"type": "result", "is_error": False, "result": "You said **" + t + "**"}), flush=True)

@@ -1,0 +1,1 @@
+{"type": "assistant", "uuid": "a2", "parentUuid": "a1", "timestamp": "2026-11-18T03:52:00.000Z", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Streaming reply, now landed."}]}}

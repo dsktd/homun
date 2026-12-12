@@ -1,0 +1,3 @@
+#!/bin/sh
+# Shadow of the merged channel source (M5.2): logs what it would deliver, sends nothing.
+exec homund channel shadow

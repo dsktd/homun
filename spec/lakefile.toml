@@ -1,0 +1,8 @@
+name = "shim"
+defaultTargets = ["Shim", "Lease"]
+
+[[lean_lib]]
+name = "Shim"
+
+[[lean_lib]]
+name = "Lease"

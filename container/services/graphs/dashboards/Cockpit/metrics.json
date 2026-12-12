@@ -1,0 +1,129 @@
+{
+  "uid": "metrics",
+  "title": "Metrics",
+  "description": "The series of the metrics store (~/claude/.services/metrics/metrics.sqlite): the merge queue, the gate, the Elisp size, the disk, and agent runs from usage-db. A new series needs only its writer and a panel here.",
+  "tags": ["neomoon", "cockpit"],
+  "schemaVersion": 39,
+  "editable": false,
+  "graphTooltip": 1,
+  "time": {"from": "now-7d", "to": "now"},
+  "refresh": "5m",
+  "timezone": "America/New_York",
+  "templating": {"list": []},
+  "annotations": {"list": []},
+  "links": [{"type": "dashboards", "tags": ["neomoon"], "asDropdown": false, "icon": "dashboard", "title": "Dashboards", "includeVars": false, "keepTime": true, "targetBlank": false}],
+  "panels": [
+    {"id": 100, "type": "row", "title": "Merge queue", "collapsed": false, "gridPos": {"x": 0, "y": 0, "w": 24, "h": 1}, "panels": []},
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "How long do entries wait in the merge queue?",
+      "description": "Seconds from submit to the start of its landing, per landing (bin/neom-land: land_wait_s).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 0, "y": 1, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, value as land_wait_s from metrics where name = 'land_wait_s' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, value as land_wait_s from metrics where name = 'land_wait_s' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "How long does a landing take?",
+      "description": "Seconds from taking the lease to the result, per landing, by outcome (land_s).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 8, "y": 1, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, json_extract(labels, '$.state') as state, value as land_s from metrics where name = 'land_s' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, json_extract(labels, '$.state') as state, value as land_s from metrics where name = 'land_s' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "How do landings end?",
+      "description": "Landings per day by outcome: landed, conflict, gate-failed, failed (land_outcome).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 16, "y": 1, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select (ts - 18000)/86400*86400 + 18000 as time, json_extract(labels, '$.state') as state, sum(value) as land_outcome from metrics where name = 'land_outcome' and ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1", "rawQueryText": "select (ts - 18000)/86400*86400 + 18000 as time, json_extract(labels, '$.state') as state, sum(value) as land_outcome from metrics where name = 'land_outcome' and ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "bars", "lineWidth": 1, "fillOpacity": 60, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "normal", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "How long does the gate run?",
+      "description": "Seconds of each `neom-gate fast` run of a landing, on the branch or on main for its baseline (gate_s).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 0, "y": 9, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, json_extract(labels, '$.of') as of, value as gate_s from metrics where name = 'gate_s' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, json_extract(labels, '$.of') as of, value as gate_s from metrics where name = 'gate_s' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "How many failures does the gate find?",
+      "description": "Failure lines per gate run of a landing (gate_failures); a branch's that main shares do not block it.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 8, "y": 9, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, json_extract(labels, '$.of') as of, value as gate_failures from metrics where name = 'gate_failures' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, json_extract(labels, '$.of') as of, value as gate_failures from metrics where name = 'gate_failures' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "How many gate failures were excused?",
+      "description": "Failure lines per day excused because main has them too or because they passed on one retry, by kind (gate_excused; test and rev are labels).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 16, "y": 9, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select (ts - 18000)/86400*86400 + 18000 as time, json_extract(labels, '$.kind') as kind, sum(value) as gate_excused from metrics where name = 'gate_excused' and ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1", "rawQueryText": "select (ts - 18000)/86400*86400 + 18000 as time, json_extract(labels, '$.kind') as kind, sum(value) as gate_excused from metrics where name = 'gate_excused' and ts between $__from/1000 and $__to/1000 group by 1, 2 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "bars", "lineWidth": 1, "fillOpacity": 60, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "normal", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "How many lines of Elisp?",
+      "description": "The Elisp line count of main after each landing, as bin/neomoon-elisp-size counts it (elisp_lines).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 0, "y": 17, "w": 12, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, value as elisp_lines from metrics where name = 'elisp_lines' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, value as elisp_lines from metrics where name = 'elisp_lines' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {"id": 101, "type": "row", "title": "Disk and agents", "collapsed": false, "gridPos": {"x": 0, "y": 25, "w": 24, "h": 1}, "panels": []},
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "How much of the disk is free?",
+      "description": "Percent of the disk holding ~/claude that is free, at each scheduled run of the mechanic's check (disk_free_pct). Its check is red under 10.",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 0, "y": 26, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, value as disk_free_pct from metrics where name = 'disk_free_pct' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, value as disk_free_pct from metrics where name = 'disk_free_pct' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "How big is ~/claude/.build?",
+      "description": "Size of the build output directory at each scheduled run of the mechanic's check in its container (build_bytes).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"},
+      "gridPos": {"x": 8, "y": 26, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "metrics"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select ts as time, value as build_bytes from metrics where name = 'build_bytes' and ts between $__from/1000 and $__to/1000 order by 1", "rawQueryText": "select ts as time, value as build_bytes from metrics where name = 'build_bytes' and ts between $__from/1000 and $__to/1000 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "bytes", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "none", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "How many agent runs, by who started them?",
+      "description": "Subagent runs started per day, by the session that started them (usage-db's agent_runs).",
+      "datasource": {"type": "frser-sqlite-datasource", "uid": "usage"},
+      "gridPos": {"x": 16, "y": 26, "w": 8, "h": 8},
+      "targets": [{"datasource": {"type": "frser-sqlite-datasource", "uid": "usage"}, "refId": "A", "queryType": "time series", "timeColumns": ["time"], "queryText": "select (a.started_at - 18000)/86400*86400 + 18000 as time, coalesce(p.name, 'unknown') as role, count(*) as runs from agent_runs a left join agent_runs p on p.session_id = a.parent_session where a.kind = 'subagent' and a.started_at between $__from/1000 and $__to/1000 group by 1, 2 order by 1", "rawQueryText": "select (a.started_at - 18000)/86400*86400 + 18000 as time, coalesce(p.name, 'unknown') as role, count(*) as runs from agent_runs a left join agent_runs p on p.session_id = a.parent_session where a.kind = 'subagent' and a.started_at between $__from/1000 and $__to/1000 group by 1, 2 order by 1"}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "noValue": "no data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "bars", "lineWidth": 1, "fillOpacity": 60, "showPoints": "auto", "spanNulls": true, "stacking": {"mode": "normal", "group": "A"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    }
+  ]
+}

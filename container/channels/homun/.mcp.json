@@ -1,0 +1,68 @@
+{
+  "mcpServers": {
+    "scheduler": {
+      "command": "/usr/local/bin/scheduler-channel",
+      "args": [],
+      "env": {
+        "CHANNEL_SERVER": "scheduler"
+      }
+    },
+    "mechanic": {
+      "command": "/usr/local/bin/scheduler-channel",
+      "args": [],
+      "env": {
+        "CHANNEL_SERVER": "mechanic"
+      }
+    },
+    "runner": {
+      "command": "/usr/local/bin/scheduler-channel",
+      "args": [],
+      "env": {
+        "CHANNEL_SERVER": "runner"
+      }
+    },
+    "role": {
+      "command": "/usr/local/bin/scheduler-channel",
+      "args": [],
+      "env": {
+        "CHANNEL_SERVER": "role"
+      }
+    },
+    "user": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "e=${NEOMOON_CHANNEL_ENGINE:-$(cat \"$HOME/claude/.services/channel/engine\" 2>/dev/null)}; if [ \"$e\" = go ]; then exec /usr/local/bin/scheduler-channel; else exec homund channel serve; fi"
+      ],
+      "env": {
+        "CHANNEL_SERVER": "user"
+      }
+    },
+    "cal": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "e=${NEOMOON_CHANNEL_ENGINE:-$(cat \"$HOME/claude/.services/channel/engine\" 2>/dev/null)}; if [ \"$e\" = go ]; then exec /usr/local/bin/scheduler-channel; else CAL_CHANNEL=0 exec /usr/local/bin/scheduler-channel; fi"
+      ],
+      "env": {
+        "CHANNEL_SOURCE": "cal"
+      }
+    },
+    "emacs": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "if [ \"${NEOMOON_EMACS_MCP:-${HOMUN_EMACS_MCP:-python}}\" = homund ]; then exec homund mcp \"$1/tools.toml\"; else exec python3 -I \"$1/servers/emacs.py\"; fi",
+        "emacs-mcp",
+        "${CLAUDE_PLUGIN_ROOT}"
+      ]
+    },
+    "git": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "${CLAUDE_PLUGIN_ROOT}/servers/git.py"
+      ]
+    }
+  }
+}

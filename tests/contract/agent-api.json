@@ -1,0 +1,42 @@
+{
+  "agent": {
+    "body": "{\"id\":\"a2a9621589fa78630\",\"rev\":\"855-1796000000\",\"title\":\"Fix it\",\"type\":\"implementer\",\"model\":\"m1\",\"start\":1795860000,\"last\":1795860060,\"done\":true,\"brief\":[\"Build it.\",\"Goal: x\"],\"current\":\"All done.\",\"steps\":[{\"t\":1795860060,\"text\":\"All done.\"},{\"t\":1795860010,\"tool\":\"Bash\",\"arg\":\"List files\"},{\"t\":1795860005,\"tool\":\"Read\",\"arg\":\"/a/b.el\"},{\"t\":1795860005,\"text\":\"Reading first.\"}],\"report\":\"All done.\"}\n",
+    "status": 200,
+    "type": "application/json"
+  },
+  "agent_same": {
+    "body": "{\"same\":true}",
+    "status": 200,
+    "type": "application/json"
+  },
+  "agent_unknown": {
+    "body": "agent: unknown agent\n",
+    "status": 404,
+    "type": "text/plain; charset=utf-8"
+  },
+  "api_denied": {
+    "body": "{\"ok\":false,\"error\":\"not allowed for this device\"}\n",
+    "status": 403,
+    "type": "application/json"
+  },
+  "api_err": {
+    "body": "{\"ok\":true,\"reply\":\"\\\"err neomoon-api-error\\\\nno such agent\\\"\\n\"}\n",
+    "status": 200,
+    "type": "application/json"
+  },
+  "api_ok": {
+    "body": "{\"ok\":true,\"reply\":\"\\\"ok\\\\n{\\\\\\\"agent\\\\\\\":\\\\\\\"a2a9621589fa78630\\\\\\\",\\\\\\\"known\\\\\\\":true,\\\\\\\"title\\\\\\\":\\\\\\\"Fix it\\\\\\\",\\\\\\\"status\\\\\\\":\\\\\\\"running\\\\\\\",\\\\\\\"model\\\\\\\":\\\\\\\"m1\\\\\\\",\\\\\\\"elapsed\\\\\\\":5}\\\"\\n\"}\n",
+    "status": 200,
+    "type": "application/json"
+  },
+  "compose": {
+    "body": "{\"ok\":true,\"reply\":\"ID\"}\n",
+    "status": 200,
+    "type": "application/json"
+  },
+  "compose_again": {
+    "body": "{\"ok\":true,\"reply\":\"ID\",\"again\":true}\n",
+    "status": 200,
+    "type": "application/json"
+  }
+}

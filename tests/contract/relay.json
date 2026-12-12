@@ -1,0 +1,50 @@
+{
+  "approve_ack": {
+    "body": "{\"id\":\"op-2\",\"ok\":true,\"type\":\"ack\"}\n",
+    "cursor": "",
+    "status": 200,
+    "type": "application/json"
+  },
+  "approve_refused": {
+    "body": "{\"error\":\"not allowed for this device\",\"id\":\"op-2\",\"ok\":false,\"type\":\"ack\"}\n",
+    "cursor": "",
+    "status": 403,
+    "type": "application/json"
+  },
+  "bad_cursor": {
+    "body": "bad cursor\n",
+    "cursor": "",
+    "status": 400,
+    "type": "text/plain; charset=utf-8"
+  },
+  "deltas": {
+    "body": "{\"type\":\"delta\",\"epoch\":\"e1\",\"seq\":4,\"op\":\"set\",\"path\":\"/session/state\",\"value\":\"running\"}\n{\"type\":\"delta\",\"epoch\":\"e1\",\"seq\":5,\"op\":\"set\",\"path\":\"/session/state\",\"value\":\"idle\"}\n",
+    "cursor": "e1-5",
+    "status": 200,
+    "type": "application/x-ndjson"
+  },
+  "idle": {
+    "body": "",
+    "cursor": "e1-5",
+    "status": 204,
+    "type": ""
+  },
+  "say_ack": {
+    "body": "{\"id\":\"op-1\",\"ok\":true,\"type\":\"ack\"}\n",
+    "cursor": "",
+    "status": 200,
+    "type": "application/json"
+  },
+  "snapshot": {
+    "body": "{\"blocks_base\":0,\"epoch\":\"e1\",\"seq\":5,\"state\":{\"agents\":[],\"blocks\":[{\"device\":\"host\",\"id\":\"u0\",\"state\":\"closed\",\"text\":\"hi\",\"text_fallback\":\"hi\",\"turn\":\"t1\",\"type\":\"user\"},{\"id\":\"m1:0\",\"state\":\"closed\",\"text\":\"Hello\",\"text_fallback\":\"Hello\",\"turn\":\"t1\",\"type\":\"text\"}],\"permissions\":[],\"session\":{\"backend\":\"claude\",\"cwd\":\"/w\",\"epoch\":\"e1\",\"id\":\"s1\",\"mode\":\"headless\",\"model\":\"m\",\"role\":\"manager\",\"started\":1,\"state\":\"idle\",\"v\":1},\"stream\":{\"at\":0,\"block\":\"\",\"input_partial\":\"\",\"message\":\"\",\"text_tail\":\"\",\"tool\":\"\"},\"todos\":[],\"turns\":[{\"ended\":8,\"id\":\"t1\",\"n\":1,\"started\":2,\"state\":\"done\",\"usage\":{\"output_tokens\":2}}],\"usage\":{\"at\":8,\"context_tokens\":100,\"cost_usd\":0.01,\"rate_limits\":{\"five_hour\":{\"utilization\":0.1}}}},\"type\":\"snapshot\",\"v\":1}\n",
+    "cursor": "e1-5",
+    "status": 200,
+    "type": "application/x-ndjson"
+  },
+  "unknown_op": {
+    "body": "{\"error\":\"unknown op\",\"id\":\"op-3\",\"ok\":false,\"type\":\"ack\"}\n",
+    "cursor": "",
+    "status": 400,
+    "type": "application/json"
+  }
+}

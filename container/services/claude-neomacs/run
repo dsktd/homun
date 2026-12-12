@@ -1,0 +1,93 @@
+#!/usr/bin/env sh
+# claude-neomacs: Neomoon in Neomacs, beside the GNU `emacs` service (same Elisp, own socket
+# and state here, bus reader "neomacs"). Shipped `disabled`: host config neomoon.neomacs (dotfiles:
+# programs.homun.neomoon.neomacs) turns it on (emacs-container.sh). Runs only in the editor
+# container (`only`). First start builds into links here (GC roots), later starts are instant:
+#   neomacs  $NEOMACS_FLAKE (env; the upstream rev the dotfiles pin)
+#   neomoon  the plain configuration's Emacs packages (container/emacs#default)
+#   mesa, vulkan  the GPU drivers Neomacs renders with (lavapipe without /dev/dri)
+# The neomoon link is rebuilt at start when flake.nix or flake.lock changed. Remove a link to build it again. A host's own Neomacs build: set NEOMACS_BIN in env.
+# Frames: ./open (a Neomoon frame on the host's Wayland display).
+set -u
+cd "$(dirname "$0")" || exit
+here=$(pwd)
+# Slot b (claude-neomacs-b/run) runs this script with its own directory for state and socket;
+# the builds (links, GC roots) and init.el stay here, shared
+slot=${NEOMOON_SLOT_DIR:-$here}
+conf=${CLAUDE_EMACS_CONF:-/opt/homun/emacs}
+build() { [ -e "$1" ] || { echo "claude-neomacs: building $1 ($2)" >&2; nix build --no-update-lock-file -o "$1" "$2"; }; }
+if [ -z "${NEOMACS_BIN:-}" ]; then
+	build neomacs "${NEOMACS_FLAKE:?NEOMACS_FLAKE unset in env}" || exit
+	NEOMACS_BIN=$here/neomacs/bin/neomacs
+fi
+# The neomoon link follows the flake's package list: when flake.nix or flake.lock changed since the last start,
+# build the current output and relink it; a failed build keeps the old link (and its packages)
+inputs=$(cat "$conf/flake.nix" "$conf/flake.lock" 2>/dev/null | cksum)
+if [ -e neomoon ] && [ "$inputs" != "$(cat .neomoon-inputs 2>/dev/null)" ]; then
+	if nix build --no-update-lock-file -o neomoon.new "path:$conf#default" && mv -T neomoon.new neomoon; then
+		echo "claude-neomacs: Neomoon packages refreshed ($(readlink neomoon))" >&2
+	else
+		echo "claude-neomacs: Neomoon rebuild failed; keeping $(readlink neomoon)" >&2
+	fi
+fi
+build neomoon "path:$conf#default" && printf '%s\n' "$inputs" >.neomoon-inputs && build mesa nixpkgs#mesa && build vulkan nixpkgs#vulkan-loader || exit
+# The link from before the rename (cockpit, .cockpit-inputs) is built again as neomoon (the store has it,
+# so it is quick, and the new link is a GC root of its own; a moved link would leave a dangling root)
+rm -f cockpit .cockpit-inputs
+# bin/emacs is a shell wrapper or a compiled one whose store paths are in bin/.emacs-wrapped
+site=$(grep -aho '/nix/store/[a-z0-9]*-emacs-packages-deps/share/emacs/site-lisp' neomoon/bin/emacs neomoon/bin/.emacs-wrapped 2>/dev/null | head -1)
+[ -n "$site" ] || { echo "claude-neomacs: no emacs-packages-deps site-lisp in neomoon/bin; remove the neomoon link to build it again" >&2; exit 1; }
+icd=$(printf '%s:' "$here"/mesa/share/vulkan/icd.d/*.json)
+# neomoon config: begin
+# The plain init only: never the editor's Doom configuration (the plain init loads $NEOMOON_USER_CONFIG/init.el
+# last, and a Doom init.el fails there on doom!). A Doom directory may hold Neomoon's own plain
+# configuration in <config>/neomoon/init.el (else <config>/cockpit/init.el, its name before the
+# rename), which is then used; another directory is still loaded as it is. The two older variable
+# names are those of a container created before the rename.
+NEOMOON_USER_CONFIG=${NEOMOON_USER_CONFIG:-${NEOMOON_COCKPIT_CONFIG:-${HOMUN_COCKPIT_CONFIG:-}}}
+[ -n "$NEOMOON_USER_CONFIG" ] || unset NEOMOON_USER_CONFIG
+if grep -qs '(doom!' "${NEOMOON_USER_CONFIG:-/nonexistent}/init.el"; then
+	if [ -f "$NEOMOON_USER_CONFIG/neomoon/init.el" ]; then NEOMOON_USER_CONFIG=$NEOMOON_USER_CONFIG/neomoon
+	elif [ -f "$NEOMOON_USER_CONFIG/cockpit/init.el" ]; then NEOMOON_USER_CONFIG=$NEOMOON_USER_CONFIG/cockpit
+	else unset NEOMOON_USER_CONFIG; fi
+fi
+export NEOMOON_USER_CONFIG
+unset NEOMOON_COCKPIT_CONFIG HOMUN_COCKPIT_CONFIG
+# neomoon config: end
+# A slot with a file `next' in its directory runs the new tree, container/emacs-next beside conf, with its own
+# init.el (`neom editor next a|b on|off` writes and removes it). Its first line names the roles to follow
+# (NM_ROLES, comma-separated; empty follows none). Remove the file and the slot's next start is the old tree
+init=$here/init.el
+if [ -e "$slot/next" ]; then
+	NEOMOON_NEXT=1
+	NM_ROLES=$(head -n1 "$slot/next")
+	export NEOMOON_NEXT NM_ROLES
+	conf=${conf%/*}/emacs-next
+	init=$conf/init.el
+fi
+export NEOMOON_SITE_LISP="$site" NEOMOON_CONF="$conf" VK_ICD_FILENAMES="${icd%:}" LIBGL_DRIVERS_PATH="$here/mesa/lib/dri" \
+	LD_LIBRARY_PATH="$here/vulkan/lib:$here/mesa/lib" PATH="$here/neomoon/bin:$PATH" \
+	XDG_STATE_HOME="$slot/state" XDG_CACHE_HOME="$slot/state/cache" XDG_DATA_HOME="$slot/state/data" \
+	XDG_CONFIG_HOME="$slot/state/config" XDG_RUNTIME_DIR="$slot/state/run" WAYLAND_DISPLAY=/run/claude-wayland.d/wayland-0
+mkdir -p "$XDG_RUNTIME_DIR" "$slot/state/emacs" && chmod 700 "$XDG_RUNTIME_DIR" "$slot" || exit
+printf '%s\n' "$NEOMACS_BIN" >"$slot/bin"
+# Preflight: a Nix GC may have removed store paths this daemon needs (env, fonts.conf, the binary's
+# libraries). Re-fetch and root what is missing; else fail loudly (exit 1) and alarm the manager
+# at most once per 10 minutes.
+pf_miss=
+mkdir -p "$here/gcroots"
+for p in $(grep -aohE '/nix/store/[0-9a-z]{32}-[A-Za-z0-9._+-]+' ./env ./gpu.env fonts.conf 2>/dev/null | sort -u); do
+	[ -e "$p" ] && continue
+	nix-store -r "$p" --add-root "$here/gcroots/${p##*/}" --indirect >/dev/null 2>&1
+	[ -e "$p" ] || pf_miss="$pf_miss $p"
+done
+for l in $(ldd "$NEOMACS_BIN" 2>&1 | sed -n 's/^[[:space:]]*\(.*\) => not found.*/\1/p'); do pf_miss="$pf_miss $l"; done
+if [ -n "$pf_miss" ]; then
+	for p in $pf_miss; do echo "claude-neomacs: preflight: missing $p" >&2; done
+	if [ -z "$(find .preflight-alarm -mmin -10 2>/dev/null)" ]; then
+		: >.preflight-alarm
+		homun-msg send manager watch "claude-neomacs cannot start: missing$pf_miss (a Nix GC removed them)" >/dev/null 2>&1
+	fi
+	exit 1
+fi
+exec "$NEOMACS_BIN" -q --init-directory="$slot/state/emacs" -l "$init" --fg-daemon="$slot/socket"

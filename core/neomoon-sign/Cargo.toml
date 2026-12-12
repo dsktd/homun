@@ -1,0 +1,19 @@
+[package]
+name = "neomoon-sign"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# The ask store. The crate's own name is the old one; this file and Cargo.lock are the only
+# places that say it (exempt in bin/neomoon-rename-check).
+neomoon-core = { package = "homund", path = "../homund" }
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
+fontdue = "0.9"
+smithay-client-toolkit = { version = "0.19", default-features = false }
+wayland-client = "0.31"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

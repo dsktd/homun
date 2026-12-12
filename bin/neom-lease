@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+''''exec python3 "$0" "$@" # sh runs this line; Python sees a string '''
+"""Shim over `homund lease`. Without a homund it says so and exits 127 (1 means held, 2 usage).
+A Python file on purpose: callers run it as `python3 <this file>`."""
+
+import os
+import shutil
+import sys
+
+here = os.path.dirname(os.path.realpath(__file__))
+homund = shutil.which(os.environ.get("HOMUND", "homund"))
+if not homund:
+    print("homun-lease: no homund on PATH", file=sys.stderr)
+    sys.exit(127)
+if not (os.environ.get("NEOMOON_ROLES") or os.environ.get("HOMUN_ROLES")):
+    os.environ["NEOMOON_ROLES"] = os.environ["HOMUN_ROLES"] = os.path.join(here, "..", "roles", "roles.toml")
+os.execv(homund, [homund, "lease", *sys.argv[1:]])

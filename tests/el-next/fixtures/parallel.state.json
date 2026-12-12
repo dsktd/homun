@@ -1,0 +1,18 @@
+{
+ "session": {"v": 1, "id": "session", "role": "manager", "backend": "claude", "mode": "headless",
+             "model": "m", "cwd": "/w/project", "state": "idle", "started": 1.0, "epoch": "e1"},
+ "turns": [{"id": "t1", "n": 1, "state": "done", "started": 1794973880.0, "ended": null, "usage": null}],
+ "blocks": [
+  {"id": "m0:0", "turn": "t1", "state": "closed", "type": "tool_use", "use_id": "toolu_a",
+   "tool": "Bash", "input": {"command": "sleep 5"}, "started": 1794973881.0, "text_fallback": "[Bash]"},
+  {"id": "m0:1", "turn": "t1", "state": "closed", "type": "tool_use", "use_id": "toolu_b",
+   "tool": "Read", "input": {"file_path": "/w/a.txt"}, "started": 1794973881.0, "text_fallback": "[Read]"},
+  {"id": "r:toolu_b", "turn": "t1", "type": "tool_result", "tool_use": "toolu_b", "ok": true,
+   "text": "one\ntwo\nthree", "truncated": false, "state": "closed", "text_fallback": "one"},
+  {"id": "r:toolu_a", "turn": "t1", "type": "tool_result", "tool_use": "toolu_a", "ok": true,
+   "text": "done", "truncated": false, "state": "closed", "text_fallback": "done"}
+ ],
+ "stream": {"message": "", "block": "", "text_tail": "", "tool": "", "input_partial": "", "at": 0.0},
+ "permissions": [], "todos": [], "agents": [],
+ "usage": {"context_tokens": 0, "cost_usd": 0.0, "rate_limits": {}, "at": 0.0}
+}

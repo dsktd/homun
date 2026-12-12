@@ -1,0 +1,50 @@
+#!/bin/sh
+# The entry of a box seat (docs/custom-roles.md): run <release>/bin/<program> with the manifest's
+# args, and follow the release link. Usage: run <release> <program> <log> [args...]
+# Every 30 s it reads the link; when its target changed it stops the program (TERM, 10 s) and
+# starts the new one, so a deploy is a new build behind the link. A crash restarts after 10 s; 5
+# crashes in 5 minutes end this script with 1 (podman's on-failure policy and the supervisor
+# take over). Starts and exits go to <log>, rotated at 5 MB.
+release=$1 program=$2 log=$3
+shift 3
+pid= crashes=
+
+note() { echo "$(date '+%F %T') $*" >>"$log"; }
+alive() { [ -r "/proc/$pid/stat" ] && [ "$(sed 's/^.*) //; s/^\(.\).*/\1/' "/proc/$pid/stat")" != Z ]; }
+stop() {
+    kill -TERM "$pid" 2>/dev/null
+    n=0
+    while alive && [ "$n" -lt 10 ]; do sleep 1; n=$((n + 1)); done
+    kill -KILL "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+}
+trap 'note "stopped"; stop; exit 0' TERM INT
+
+while :; do
+    [ -f "$log" ] && [ "$(wc -c <"$log")" -gt 5242880 ] && mv -f "$log" "$log.1"
+    target=$(readlink "$release")
+    "$release/bin/$program" "$@" >>"$log" 2>&1 &
+    pid=$!
+    note "started $program ($target) pid $pid"
+    tick=0 moved=
+    while alive; do
+        sleep 1
+        tick=$((tick + 1))
+        [ "$tick" -lt 30 ] && continue
+        tick=0
+        [ "$(readlink "$release")" = "$target" ] && continue
+        note "release changed to $(readlink "$release"), restarting"
+        stop
+        moved=1
+    done
+    [ -n "$moved" ] && continue
+    wait "$pid"
+    note "exited with $?"
+    now=$(date +%s) keep= n=0
+    for t in $crashes $now; do
+        [ $((now - t)) -lt 300 ] && keep="$keep $t" n=$((n + 1))
+    done
+    crashes=$keep
+    [ "$n" -ge 5 ] && { note "5 crashes in 5 minutes, giving up"; exit 1; }
+    sleep 10
+done

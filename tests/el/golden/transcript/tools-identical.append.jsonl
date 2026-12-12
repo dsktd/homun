@@ -1,0 +1,4 @@
+{"type": "assistant", "uuid": "a24", "timestamp": "2026-11-18T03:52:10.000Z", "message": {"id": "m24", "content": [{"type": "tool_use", "id": "toolu_24", "name": "Bash", "input": {"command": "ls -l", "description": "List"}}]}}
+{"type": "user", "uuid": "r24", "timestamp": "2026-11-18T03:52:10.500Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_24", "content": "total 0\nfile-a\nfile-b", "is_error": false}]}}
+{"type": "user", "uuid": "u3", "timestamp": "2026-11-18T03:53:00.000Z", "message": {"role": "user", "content": "One more"}}
+{"type": "assistant", "uuid": "a31", "timestamp": "2026-11-18T03:53:01.000Z", "message": {"id": "m31", "content": [{"type": "text", "text": "Nothing more."}]}}

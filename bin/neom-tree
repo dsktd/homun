@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""The work tree: hierarchical parallel agent work, one JSON file per run.
+
+  homun-tree new <run> <title> [repo <path>]
+  homun-tree add <run> <id> stream|task <title> [under <parent>] [after <id>]... [scope <path>]... [budget <tokens>]
+                 [repo <path>] [branch <name>]
+  homun-tree set <run> <node> [repo <path>] [branch <name>]
+  homun-tree claim <run> <node> <agent>
+  homun-tree land <run> <node> <commit>...
+  homun-tree fix <run> <node> <commit>...
+  homun-tree fail <run> <node> [<why>]
+  homun-tree drop <run> <node>
+  homun-tree show [<run>] [json]
+  homun-tree ready <run>
+
+The store is $NEOMOON_TREE_DIR/<run>.json (default ~/claude/.services/worktree/tree/).
+A task stores open|running|landed|failed|dropped; open reads as ready when every dep
+has landed, else blocked.  A stream or the root stores nothing: it has landed when all
+its children have landed or were dropped (one at least landed), runs while one runs,
+failed when one failed, else reads ready or blocked like a task.  Every write is under
+a flock and replaces the file by rename.  land and fix refuse a commit that the node's branch
+(default main) of its repository does not contain, and store full hashes.  The repository is the
+node's own repo, else that of its nearest ancestor (the root's is the run's), else the launcher
+checkout ($REPO, default ~/claude/_tools/homun).  For a launcher task land is for bin/homun-land
+(`... tree <run> <node>`); fix replaces the commits of a landed task.
+"""
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+DIR = Path(os.environ.get("NEOMOON_TREE_DIR") or os.environ.get("HOMUN_TREE_DIR") or Path.home() / "claude/.services/worktree/tree")
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+KEYWORDS = {"under": "parent", "after": "deps", "scope": "scope", "budget": "budget", "repo": "repo",
+            "branch": "branch"}
+
+
+class TreeError(Exception):
+    pass
+
+
+def on_branch(commits, repo, branch):
+    """Full hashes of COMMITS, each of which must be reachable from BRANCH of REPO (None: the
+    launcher checkout)."""
+    hint = "land the branch first" if repo else "land the branch with bin/homun-land first"
+    repo = repo or os.environ.get("REPO") or Path.home() / "claude/_tools/homun"
+    out = []
+    for c in commits:
+        p = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{c}^{{commit}}"], cwd=repo, capture_output=True, text=True)
+        full = p.stdout.strip()
+        on = ["git", "merge-base", "--is-ancestor", full, branch]
+        if p.returncode or subprocess.run(on, cwd=repo, capture_output=True).returncode:
+            raise TreeError(f"{c} is not on {branch}: {hint}")
+        out.append(full)
+    return out
+
+
+def place(repo=None, branch=None):
+    """The keys a node gets for REPO (made absolute, must be a git repository) and BRANCH."""
+    out = {}
+    if repo is not None:
+        out["repo"] = os.path.abspath(os.path.expanduser(repo))
+        if subprocess.run(["git", "-C", out["repo"], "rev-parse", "--git-dir"], capture_output=True).returncode:
+            raise TreeError(f"{repo} is not a git repository")
+    if branch is not None:
+        out["branch"] = branch
+    return out
+
+
+def path(run):
+    if not ID.match(run):
+        raise TreeError(f"bad run id: {run}")
+    return DIR / f"{run}.json"
+
+
+class Tree:
+    """The nodes of one run, by id, in insertion order."""
+
+    def __init__(self, data):
+        self.data = data
+        self.nodes = {n["id"]: n for n in data["nodes"]}
+
+    def node(self, node_id):
+        if node_id not in self.nodes:
+            raise TreeError(f"no node {node_id}")
+        return self.nodes[node_id]
+
+    def children(self, node_id):
+        return [n for n in self.nodes.values() if n["parent"] == node_id]
+
+    def state(self, node_id):
+        """The state of a node as read: blocked|ready|running|landed|failed|dropped."""
+        n = self.node(node_id)
+        if n["kind"] != "task" and n.get("state") != "dropped":
+            kids = [self.state(c["id"]) for c in self.children(node_id)]
+            live = [s for s in kids if s != "dropped"]
+            if live and all(s == "landed" for s in live):
+                return "landed"
+            for s in ("running", "failed"):
+                if s in kids:
+                    return s
+        elif n["state"] != "open":
+            return n["state"]
+        return "ready" if all(self.state(d) == "landed" for d in n["deps"]) else "blocked"
+
+    def view(self):
+        return {**self.data, "nodes": [{**n, "state": self.state(n["id"])} for n in self.nodes.values()]}
+
+    def on_branch(self, n, commits):
+        """Full hashes of COMMITS, checked against the branch of N in its repository."""
+        at = n
+        while at and "repo" not in at:
+            at = self.nodes.get(at["parent"])
+        return on_branch(commits, at and at["repo"], n.get("branch", "main"))
+
+    def set(self, node_id, repo=None, branch=None):
+        self.node(node_id).update(place(repo, branch), updated=int(time.time()))
+
+    def add(self, node_id, kind, title, parent="root", deps=(), scope=(), budget=None, repo=None, branch=None):
+        if not ID.match(node_id) or node_id in self.nodes:
+            raise TreeError(f"bad or taken id: {node_id}")
+        if kind not in ("stream", "task"):
+            raise TreeError("kind is stream or task")
+        if self.node(parent)["kind"] == "task":
+            raise TreeError(f"{parent} is a task: only the root and streams have children")
+        for d in deps:
+            self.node(d)
+        now = int(time.time())
+        n = {"id": node_id, "parent": parent, "kind": kind, "title": title, "owner": None,
+             "deps": list(deps), "state": "open", "commits": [], "scope": list(scope),
+             "budget": budget, "created": now, "updated": now, **place(repo, branch)}
+        if kind == "stream":
+            del n["state"]
+        self.data["nodes"].append(n)
+        self.nodes[node_id] = n
+
+    def task(self, node_id, *allowed):
+        n = self.node(node_id)
+        if n["kind"] != "task":
+            raise TreeError(f"{node_id} is a {n['kind']}: only tasks change state")
+        state = self.state(node_id)
+        if state not in allowed:
+            raise TreeError(f"{node_id} is {state}, not {' or '.join(allowed)}")
+        n["updated"] = int(time.time())
+        return n
+
+    def claim(self, node_id, agent):
+        n = self.task(node_id, "ready", "failed")
+        n.update(state="running", owner=agent, claimed=n["updated"])
+
+    def land(self, node_id, commits):
+        if not commits:
+            raise TreeError("land needs a commit")
+        n = self.task(node_id, "running")
+        n.update(state="landed", commits=n["commits"] + self.on_branch(n, commits), finished=n["updated"])
+
+    def fix(self, node_id, commits):
+        if not commits:
+            raise TreeError("fix needs a commit")
+        n = self.task(node_id, "landed")
+        n["commits"] = self.on_branch(n, commits)
+
+    def fail(self, node_id, why):
+        n = self.task(node_id, "running")
+        n.update(state="failed", why=why, finished=n["updated"])
+
+    def drop(self, node_id):
+        n = self.node(node_id)
+        if n["kind"] == "root":
+            raise TreeError("drop the root by deleting its run")
+        if n["kind"] == "task":
+            self.task(node_id, "ready", "blocked", "running", "failed")
+        n.update(state="dropped", updated=int(time.time()))
+
+
+def load(run):
+    try:
+        return Tree(json.loads(path(run).read_text()))
+    except FileNotFoundError:
+        raise TreeError(f"no run {run}") from None
+
+
+def save(tree):
+    target = path(tree.data["run"])
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(tree.data, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, target)
+
+
+def locked(change):
+    """Run CHANGE under the store's lock."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    with open(DIR / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return change()
+
+
+def keywords(words):
+    """`under P after D scope S budget N repo R branch B` into a dict; after and scope repeat."""
+    out = {"deps": [], "scope": []}
+    if len(words) % 2:
+        raise TreeError(f"keyword without value: {words[-1]}")
+    for key, value in zip(words[::2], words[1::2]):
+        if key not in KEYWORDS:
+            raise TreeError(f"unknown keyword: {key}")
+        name = KEYWORDS[key]
+        if isinstance(out.get(name), list):
+            out[name].append(value)
+        elif name == "budget":
+            out[name] = int(value)
+        else:
+            out[name] = value
+    return out
+
+
+def change(run, act):
+    def step():
+        tree = load(run)
+        act(tree)
+        save(tree)
+
+    locked(step)
+
+
+def new(run, title, repo=None):
+    def step():
+        if path(run).exists():
+            raise TreeError(f"run {run} exists")
+        now = int(time.time())
+        root = {"id": "root", "parent": None, "kind": "root", "title": title, "owner": None, "deps": [],
+                "commits": [], "scope": [], "budget": None, "created": now, "updated": now, **place(repo)}
+        save(Tree({"run": run, "created": now, "nodes": [root]}))
+
+    locked(step)
+
+
+def show_text(tree):
+    view = tree.view()
+    by_parent = {}
+    for n in view["nodes"]:
+        by_parent.setdefault(n["parent"], []).append(n)
+    lines = []
+
+    def walk(parent, depth):
+        for n in by_parent.get(parent, []):
+            extra = "".join(f" <- {d}" for d in n["deps"])
+            owner = f" [{n['owner']}]" if n["owner"] else ""
+            commits = f" {' '.join(c[:8] for c in n['commits'])}" if n["commits"] else ""
+            where = "".join(f" {n[k]}" for k in ("repo", "branch") if k in n)
+            where = where and f" @{where}"
+            lines.append(f"{'  ' * depth}{n['id']}  {n['state']}  {n['title']}{owner}{extra}{where}{commits}")
+            walk(n["id"], depth + 1)
+
+    walk(None, 0)
+    return "\n".join(lines)
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    verb, args = argv[0], argv[1:]
+    if verb == "new" and (len(args) == 2 or len(args) == 4 and args[2] == "repo"):
+        new(args[0], args[1], *args[3:])
+    elif verb == "set" and len(args) >= 4:
+        kw = keywords(args[2:])
+        if kw.keys() - {"deps", "scope", "repo", "branch"} or kw["deps"] or kw["scope"]:
+            raise TreeError("unknown keyword: set takes repo and branch")
+        change(args[0], lambda t: t.set(args[1], kw.get("repo"), kw.get("branch")))
+    elif verb == "add" and len(args) >= 4:
+        run, node_id, kind, title, *rest = args
+        kw = keywords(rest)
+        change(run, lambda t: t.add(node_id, kind, title, kw.get("parent", "root"), kw["deps"], kw["scope"],
+                                    kw.get("budget"), kw.get("repo"), kw.get("branch")))
+    elif verb == "claim" and len(args) == 3:
+        change(args[0], lambda t: t.claim(args[1], args[2]))
+    elif verb == "land" and len(args) >= 2:
+        change(args[0], lambda t: t.land(args[1], args[2:]))
+    elif verb == "fix" and len(args) >= 2:
+        change(args[0], lambda t: t.fix(args[1], args[2:]))
+    elif verb == "fail" and len(args) in (2, 3):
+        change(args[0], lambda t: t.fail(args[1], args[2] if len(args) == 3 else None))
+    elif verb == "drop" and len(args) == 2:
+        change(args[0], lambda t: t.drop(args[1]))
+    elif verb == "ready" and len(args) == 1:
+        tree = load(args[0])
+        for n in tree.view()["nodes"]:
+            if n["kind"] == "task" and n["state"] == "ready":
+                print(n["id"])
+    elif verb == "show" and len(args) <= 2:
+        as_json = bool(args) and args[-1] == "json"
+        runs = args[:-1] if as_json else args
+        if not runs:
+            names = sorted(p.stem for p in DIR.glob("*.json")) if DIR.is_dir() else []
+            print(json.dumps(names) if as_json else "\n".join(names))
+        elif as_json:
+            print(json.dumps(load(runs[0]).view(), indent=1))
+        else:
+            print(show_text(load(runs[0])))
+    else:
+        raise TreeError(f"usage: see homun-tree help ({verb})")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except TreeError as e:
+        print(f"homun-tree: {e}", file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+# livefix: a fast model drafts a guard patch per new Emacs error, a batch Emacs tests it, then it is
+# loaded live as a workaround (see fixer.py). Off unless the setting claude-livefix is ask or auto.
+# Needs `claude` (the manager container). No port.
+set -u
+cd "$(dirname "$0")" || exit
+# neom-emacs's backend (the API the fixer loads patches through) lives in the launcher's bin/, not the image:
+# the tools checkout, else the launcher's read-only mount (a fresh install).
+L="$HOME/claude/_tools/homun"; [ -d "$L" ] || L="${NEOMOON_LAUNCHER:-/opt/homun-launcher}"
+export PATH="$L/bin:$PATH"
+exec python3 -I ./fixer.py loop

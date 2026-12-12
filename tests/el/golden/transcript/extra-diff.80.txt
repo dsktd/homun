@@ -1,0 +1,38 @@
+⟦root - open⟧
+session  project
+⟦turn u1 open⟧
+You  22:51
+Fix run.nu
+
+⟦tool toolu_e1 open⟧
+✎ run.nu  +1 −1 ✓ 1 line
+@@ -1,1 +1,1 @@
+-let a = 1
++let a = 2
+Result:
+ok
+⟦tool toolu_e2 open⟧
+✎ run.nu  +1 −1 ✓ 1 line
+@@ -1,1 +1,1 @@
+-let a = 1
++let a = 2
+Result:
+ok
+⟦tool toolu_e3 open⟧
+✎ run.nu  +1 −1 ✓ 1 line
+@@ -1,1 +1,1 @@
+-let a = 1
++let a = 2
+Result:
+ok
+⟦tool toolu_e4 open⟧
+✎ run.nu  +1 −1 ✓ 1 line
+@@ -1,1 +1,1 @@
+-let a = 1
++let a = 2
+Result:
+ok
+
+⟦text a9/0 open⟧
+session  22:51
+Done.

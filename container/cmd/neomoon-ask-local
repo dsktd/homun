@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""neomoon-ask-local: ask the local model (an OpenAI-compatible server on the host) one question.
+
+  neomoon-ask-local [--system TEXT] [--max-tokens N] [--timeout S] [--gpu-wait S] [--json] [PROMPT]
+
+The prompt is the argument, or stdin without one. The answer goes to stdout (the whole reply
+object with --json). The backend is the host config key `local_model` (docs/operating.md, "Local
+model"); inside a container its port is the relay on 127.0.0.1. The GPU lock is held for the request.
+
+Exit codes, with one line on stderr for each refusal:
+  0 answered   2 bad usage
+  3 the backend is not declared, switched off (.services/local-model/off) or its key file is unreadable
+  4 gaming: the GPU belongs to the game (locks/gaming, or status.json game.running)
+  5 the GPU is busy: locks/gpu.lock was not free within --gpu-wait seconds (default 30)
+  6 the server is unreachable, timed out or answered with an error
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SERVICES = Path(os.environ.get("CLAUDE_SERVICES_DIR", Path.home() / "claude/.services"))
+STATE = SERVICES / "local-model"
+
+
+def config_file():
+    if os.environ.get("NEOMOON_CONFIG"):
+        return Path(os.environ["NEOMOON_CONFIG"])
+    inside = Path(os.environ.get("NEOMOON_CONTAINERENV", "/run/.containerenv")).exists()
+    return Path("/run/claude-config.json") if inside else Path.home() / ".config/claude/config.json"
+
+
+def read_json(path, fallback):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return fallback
+
+
+def gaming():
+    """Same test as gaming() in container/services/budget-governor/governor.py."""
+    if (SERVICES / "locks/gaming").exists():
+        return "lock file"
+    game = read_json(SERVICES / "status/status.json", {}).get("game") or {}
+    return "game running" if game.get("running") else None
+
+
+def refuse(code, why):
+    print(f"neomoon-ask-local: {why}", file=sys.stderr)
+    sys.exit(code)
+
+
+def base_url(cfg):
+    """The server's base URL as seen from here: the declared path on the relay's loopback port
+    inside a container, the declared URL itself on the host."""
+    url = urlsplit(cfg.get("endpoint") or "http://127.0.0.1:8081/v1")
+    if not Path(os.environ.get("NEOMOON_CONTAINERENV", "/run/.containerenv")).exists():
+        return url.geturl().rstrip("/")
+    port = cfg.get("port") or url.port or 8081
+    return f"http://127.0.0.1:{port}{url.path}".rstrip("/")
+
+
+def call(url, key, body, timeout, parse=json.load):
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return parse(r)
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(value))
+    tmp.replace(path)
+
+
+def status():
+    """Write what the server says (llama-server's /props, /slots, /metrics) and who holds the GPU, for the
+    board; remove it while the backend is undeclared or off."""
+    cfg = read_json(config_file(), {}).get("local_model")
+    if not cfg or (STATE / "off").exists():
+        return (STATE / "status.json").unlink(missing_ok=True)
+    try:
+        key = Path(cfg["key_file"]).read_text().strip() if cfg.get("key_file") else None
+    except OSError:
+        key = None
+    root = "{0.scheme}://{0.netloc}".format(urlsplit(base_url(cfg)))
+
+    def get(path, parse=json.load):
+        try:
+            return call(root + path, key, None, 3, parse)
+        except (OSError, ValueError):
+            return None
+
+    props = get("/props")
+    out = {"at": time.time(), "up": props is not None}
+    if props is not None:
+        slots = get("/slots")
+        metrics = get("/metrics", lambda r: r.read().decode()) or ""
+        tps = [float(l.split()[-1]) for l in metrics.splitlines() if l.startswith("llamacpp:predicted_tokens_seconds ")]
+        out.update(model=cfg.get("model") or Path(props.get("model_path") or "").name or props.get("model_alias"),
+                   busy=any(s.get("is_processing") for s in slots) if isinstance(slots, list) else None,
+                   tps=tps[0] if tps else None)
+    out["caller"] = read_json(STATE / "caller.json", {}).get("role")
+    old = read_json(STATE / "status.json", {})
+    # unchanged: rewrite only as a 20 s heartbeat, so the board redraws on news, not every poll
+    if {**old, "at": 0} != {**out, "at": 0} or out["at"] - old.get("at", 0) >= 20:
+        write_json(STATE / "status.json", out)
+
+
+def take_gpu(wait):
+    lock = SERVICES / "locks/gpu.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o666)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.monotonic() >= end:
+                refuse(5, f"the GPU is busy (locks/gpu.lock not free within {wait:g} s)")
+            time.sleep(0.2)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="neomoon-ask-local", description="Ask the local model.")
+    ap.add_argument("prompt", nargs="?")
+    ap.add_argument("--system")
+    ap.add_argument("--max-tokens", type=int, default=1024)
+    ap.add_argument("--timeout", type=float, default=120)
+    ap.add_argument("--gpu-wait", type=float, default=30)
+    ap.add_argument("--json", action="store_true", help="print the full reply object")
+    ap.add_argument("--status", nargs="?", const=0, type=float, metavar="EVERY",
+                    help="write .services/local-model/status.json, every EVERY seconds when given")
+    a = ap.parse_args(argv)
+    if a.status is not None:
+        while True:
+            status()
+            if not a.status:
+                return
+            time.sleep(a.status)
+    prompt = a.prompt if a.prompt is not None else sys.stdin.read()
+    if not prompt.strip():
+        ap.error("no prompt")
+
+    cfg = read_json(config_file(), {}).get("local_model")
+    if not cfg:
+        refuse(3, "no local model is declared (the host config key local_model)")
+    if (SERVICES / "local-model/off").exists():
+        refuse(3, "the local model is switched off (.services/local-model/off; the Local model setting)")
+    key = None
+    if cfg.get("key_file"):
+        try:
+            key = Path(cfg["key_file"]).read_text().strip()
+        except OSError as e:
+            refuse(3, f"cannot read the key file: {e.strerror}")
+    why = gaming()
+    if why:
+        refuse(4, f"gaming ({why}): the GPU is the game's")
+
+    fd = take_gpu(a.gpu_wait)  # held until the process ends
+    write_json(STATE / "caller.json", {"role": os.environ.get("CLAUDE_ROLE", "manager"), "since": time.time()})
+    base = base_url(cfg)
+    deadline = time.monotonic() + a.timeout
+    try:
+        model = cfg.get("model")
+        if not model:
+            listed = call(base + "/models", key, None, a.timeout).get("data") or []
+            if not listed:
+                refuse(6, "the server lists no model")
+            model = listed[0]["id"]
+        msgs = ([{"role": "system", "content": a.system}] if a.system else []) + [{"role": "user", "content": prompt}]
+        reply = call(base + "/chat/completions", key,
+                     {"model": model, "messages": msgs, "max_tokens": a.max_tokens},
+                     max(deadline - time.monotonic(), 1))
+        text = reply["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as e:
+        refuse(6, f"the server answered {e.code} {e.reason}")
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
+        refuse(6, f"the server is unreachable or timed out: {getattr(e, 'reason', e)}")
+    except (ValueError, KeyError, IndexError, TypeError) as e:
+        refuse(6, f"the server's reply is not a chat completion ({e!r})")
+    finally:
+        (STATE / "caller.json").unlink(missing_ok=True)
+        os.close(fd)
+    print(json.dumps(reply) if a.json else text)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
